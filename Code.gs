@@ -971,3 +971,299 @@ function getDealersForEnquiryDatalist() {
     return [];
   }
 }
+
+
+// ==============================================================================
+// CRM LEAD ENGINE (CALL 1, CALL BACK, CALL ORDER, CALL ORDER BHETLI + RECORDING)
+// ==============================================================================
+
+/**
+ * HELPER: GET OR CREATE "CRM Leads" SHEET
+ */
+function getCrmLeadsSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName("CRM Leads");
+  if (!sheet) {
+    sheet = ss.insertSheet("CRM Leads");
+    sheet.appendRow([
+      "Lead ID",            // Col 1: A
+      "Created At",         // Col 2: B
+      "Dealer Name",        // Col 3: C
+      "Phone",              // Col 4: D
+      "Area",               // Col 5: E
+      "Lead Status",        // Col 6: F (Call 1, Call Back, Call Order, Call Order Bhetli)
+      "Order Amount",       // Col 7: G
+      "Order Items",        // Col 8: H
+      "Next Call Back Date",// Col 9: I
+      "Call Recording",     // Col 10: J
+      "Notes / Remarks",    // Col 11: K
+      "Assigned Agent",     // Col 12: L
+      "Linked Order ID",    // Col 13: M
+      "Last Updated At"     // Col 14: N
+    ]);
+    sheet.getRange(1, 1, 1, 14).setFontWeight("bold").setBackground("#e6f4ea");
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+/**
+ * HELPER: UPLOAD AUDIO RECORDING TO GOOGLE DRIVE
+ */
+function uploadCrmAudioToDrive_(audioBase64, fileName) {
+  if (!audioBase64) return "";
+  try {
+    const splitBase = audioBase64.split(',');
+    if (splitBase.length < 2) return "";
+    const mimeType = splitBase[0].split(';')[0].replace('data:', '') || 'audio/mpeg';
+    const blob = Utilities.newBlob(Utilities.base64Decode(splitBase[1]), mimeType, fileName || 'crm_call_recording.mp3');
+    const file = DriveApp.createFile(blob);
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    return "https://drive.google.com/uc?export=view&id=" + file.getId();
+  } catch (e) {
+    Logger.log("CRM Lead Audio Upload Error: " + e.toString());
+    return "";
+  }
+}
+
+/**
+ * ADD CRM LEAD
+ * Saves a new dealer call lead (Call 1, Call Back, Call Order, Call Order Bhetli)
+ * with optional call recording and order amount.
+ */
+function addCrmLead(data) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = getCrmLeadsSheet_();
+    const timestamp = new Date();
+    const leadId = "LEAD-" + Math.floor(10000 + Math.random() * 90000);
+
+    const dealerName = (data.dealerName || "").toString().trim();
+    const phone = (data.phone || "").toString().trim();
+    const area = (data.area || "").toString().trim();
+    const status = (data.status || "Call 1").toString().trim();
+    const orderAmt = parseFloat(data.orderAmt) || 0;
+    const orderItems = (data.orderItems || "").toString().trim();
+    const callBackDate = (data.callBackDate || "").toString().trim();
+    const notes = (data.notes || "").toString().trim();
+    const agent = (data.agent || "Agent").toString().trim();
+
+    let audioUrl = "";
+    if (data.audioBase64) {
+      audioUrl = uploadCrmAudioToDrive_(data.audioBase64, data.fileName || (leadId + "_recording.mp3"));
+    }
+
+    let linkedOrderId = "";
+    if ((status === "Call Order" || status === "Call Order Bhetli") && orderAmt > 0) {
+      linkedOrderId = "YM-" + Math.floor(10000 + Math.random() * 90000);
+      let orderSheet = ss.getSheetByName("Order Book");
+      if (!orderSheet) {
+        orderSheet = ss.insertSheet("Order Book");
+        orderSheet.appendRow(["Date & Time", "OrderID", "ShopName", "DealerPhone", "OrderItems", "TotalAmount", "Payment Mode", "Additional Discount"]);
+      }
+      orderSheet.appendRow([
+        timestamp,
+        linkedOrderId,
+        dealerName,
+        phone,
+        orderItems || ("CRM Lead (" + status + ")"),
+        orderAmt,
+        data.payMode || "Credit / Bill",
+        "CRM Lead: " + leadId
+      ]);
+    }
+
+    const noteHistory = `[${timestamp.toLocaleString('en-IN')}] ${status} by ${agent}${notes ? ': ' + notes : ''}${orderAmt > 0 ? ' (Order: ₹' + orderAmt + ')' : ''}`;
+
+    sheet.appendRow([
+      leadId,
+      timestamp,
+      dealerName,
+      phone,
+      area,
+      status,
+      orderAmt,
+      orderItems,
+      callBackDate,
+      audioUrl,
+      noteHistory,
+      agent,
+      linkedOrderId,
+      timestamp
+    ]);
+
+    return {
+      success: true,
+      leadId: leadId,
+      orderId: linkedOrderId,
+      audioUrl: audioUrl,
+      msg: `CRM Lead ${leadId} saved (${status})${linkedOrderId ? ' & Order ' + linkedOrderId + ' logged!' : '!'}`
+    };
+  } catch (err) {
+    Logger.log("addCrmLead Error: " + err.toString());
+    return { success: false, msg: "Error saving CRM Lead: " + err.toString() };
+  }
+}
+
+/**
+ * GET CRM LEADS
+ * Returns all CRM leads and status-wise counts.
+ */
+function getCrmLeads(staffName, role) {
+  try {
+    const sheet = getCrmLeadsSheet_();
+    const data = sheet.getDataRange().getValues();
+
+    let list = [];
+    let counts = {
+      total: 0,
+      call1: 0,
+      callBack: 0,
+      callOrder: 0,
+      callOrderBhetli: 0,
+      totalOrderValue: 0
+    };
+
+    for (let i = 1; i < data.length; i++) {
+      let row = data[i];
+      let leadId = row[0];
+      if (!leadId) continue;
+
+      let createdDate = row[1] ? new Date(row[1]).toLocaleString('en-IN') : "";
+      let dealerName = row[2] || "";
+      let phone = row[3] || "";
+      let area = row[4] || "";
+      let status = row[5] || "Call 1";
+      let orderAmt = parseFloat(row[6]) || 0;
+      let orderItems = row[7] || "";
+      let callBackDate = row[8] ? (row[8] instanceof Date ? row[8].toLocaleDateString('en-IN') : String(row[8])) : "";
+      let audioUrl = row[9] || "";
+      let notes = row[10] || "";
+      let assignedAgent = row[11] || "";
+      let linkedOrderId = row[12] || "";
+      let lastUpdated = row[13] ? new Date(row[13]).toLocaleString('en-IN') : "";
+
+      counts.total++;
+      if (status === "Call 1") counts.call1++;
+      else if (status === "Call Back") counts.callBack++;
+      else if (status === "Call Order") {
+        counts.callOrder++;
+        counts.totalOrderValue += orderAmt;
+      } else if (status === "Call Order Bhetli") {
+        counts.callOrderBhetli++;
+        counts.totalOrderValue += orderAmt;
+      }
+
+      list.unshift({
+        rowNumber: i + 1,
+        leadId: leadId,
+        createdAt: createdDate,
+        dealerName: dealerName,
+        phone: phone,
+        area: area,
+        status: status,
+        orderAmt: orderAmt,
+        orderItems: orderItems,
+        callBackDate: callBackDate,
+        audioUrl: audioUrl,
+        notes: notes,
+        assignedAgent: assignedAgent,
+        linkedOrderId: linkedOrderId,
+        lastUpdated: lastUpdated
+      });
+    }
+
+    return {
+      success: true,
+      leads: list,
+      counts: counts
+    };
+  } catch (err) {
+    Logger.log("getCrmLeads Error: " + err.toString());
+    return { success: false, leads: [], counts: {}, error: err.toString() };
+  }
+}
+
+/**
+ * UPDATE CRM LEAD STATUS
+ * Updates status (Call 1, Call Back, Call Order, Call Order Bhetli),
+ * uploads new call recording if attached, and records order amount.
+ */
+function updateCrmLeadStatus(payload) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = getCrmLeadsSheet_();
+    const data = sheet.getDataRange().getValues();
+    const timestamp = new Date();
+
+    let targetRow = -1;
+    let currentRow = null;
+    for (let i = 1; i < data.length; i++) {
+      if (data[i][0] && data[i][0].toString().trim() === payload.leadId.toString().trim()) {
+        targetRow = i + 1;
+        currentRow = data[i];
+        break;
+      }
+    }
+
+    if (targetRow === -1) {
+      return { success: false, msg: "Lead ID not found: " + payload.leadId };
+    }
+
+    const newStatus = (payload.status || currentRow[5] || "Call 1").toString().trim();
+    const orderAmt = payload.orderAmt !== undefined && payload.orderAmt !== "" ? (parseFloat(payload.orderAmt) || 0) : (parseFloat(currentRow[6]) || 0);
+    const orderItems = payload.orderItems !== undefined ? payload.orderItems : (currentRow[7] || "");
+    const callBackDate = payload.callBackDate !== undefined ? payload.callBackDate : (currentRow[8] || "");
+    const staffName = payload.staffName || "Agent";
+    const notesUpdate = (payload.notes || "").toString().trim();
+
+    let audioUrl = currentRow[9] || "";
+    if (payload.audioBase64) {
+      let uploaded = uploadCrmAudioToDrive_(payload.audioBase64, payload.fileName || (payload.leadId + "_recording.mp3"));
+      if (uploaded) audioUrl = uploaded;
+    }
+
+    let linkedOrderId = currentRow[12] || "";
+    if ((newStatus === "Call Order" || newStatus === "Call Order Bhetli") && orderAmt > 0 && !linkedOrderId) {
+      linkedOrderId = "YM-" + Math.floor(10000 + Math.random() * 90000);
+      let orderSheet = ss.getSheetByName("Order Book");
+      if (!orderSheet) {
+        orderSheet = ss.insertSheet("Order Book");
+        orderSheet.appendRow(["Date & Time", "OrderID", "ShopName", "DealerPhone", "OrderItems", "TotalAmount", "Payment Mode", "Additional Discount"]);
+      }
+      orderSheet.appendRow([
+        timestamp,
+        linkedOrderId,
+        currentRow[2], // Dealer Name
+        currentRow[3], // Phone
+        orderItems || ("CRM Lead (" + newStatus + ")"),
+        orderAmt,
+        payload.payMode || "Credit / Bill",
+        "CRM Lead: " + payload.leadId
+      ]);
+    }
+
+    sheet.getRange(targetRow, 6).setValue(newStatus);
+    sheet.getRange(targetRow, 7).setValue(orderAmt);
+    sheet.getRange(targetRow, 8).setValue(orderItems);
+    sheet.getRange(targetRow, 9).setValue(callBackDate);
+    if (audioUrl) sheet.getRange(targetRow, 10).setValue(audioUrl);
+    if (linkedOrderId) sheet.getRange(targetRow, 13).setValue(linkedOrderId);
+
+    const prevNotes = currentRow[10] || "";
+    const newEntry = `[${timestamp.toLocaleString('en-IN')}] ${newStatus} by ${staffName}${notesUpdate ? ': ' + notesUpdate : ''}${orderAmt > 0 ? ' (Order: ₹' + orderAmt + ')' : ''}${linkedOrderId ? ' [' + linkedOrderId + ']' : ''}`;
+    const combinedNotes = prevNotes ? (prevNotes + "\n" + newEntry) : newEntry;
+    sheet.getRange(targetRow, 11).setValue(combinedNotes);
+    sheet.getRange(targetRow, 14).setValue(timestamp);
+
+    return {
+      success: true,
+      orderId: linkedOrderId,
+      audioUrl: audioUrl,
+      msg: `Lead ${payload.leadId} updated to "${newStatus}"!`
+    };
+  } catch (err) {
+    Logger.log("updateCrmLeadStatus Error: " + err.toString());
+    return { success: false, msg: "Error updating CRM Lead: " + err.toString() };
+  }
+}
