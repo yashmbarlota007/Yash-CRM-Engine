@@ -5,410 +5,7 @@
   
   <!-- Bootstrap 5 CSS & JS -->
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js">
-    // ==================================================
-    // SALES ENQUIRY PIPELINE JAVASCRIPT ENGINE
-    // ==================================================
-    var allEnquiriesData = [];
-    var currentEnquiryFilter = "ALL";
-    var dealersListCache = [];
-
-    // Load Sales Enquiries from Backend
-    function loadSalesEnquiries() {
-      var container = document.getElementById("enquiryListContainer");
-      if (container) {
-        container.innerHTML = '<div class="text-center p-4 text-muted"><div class="spinner-border text-primary spinner-border-sm" role="status"></div><span class="ms-2">Loading Sales Enquiries...</span></div>';
-      }
-
-      google.script.run
-        .withSuccessHandler(function(res) {
-          if (!res || !res.success) {
-            if (container) container.innerHTML = '<div class="alert alert-warning">Could not load enquiries: ' + (res ? res.error : "Unknown error") + '</div>';
-            return;
-          }
-          allEnquiriesData = res.enquiries || [];
-          renderEnquiryCounts(res.counts || {});
-          renderEnquiryCards(allEnquiriesData);
-        })
-        .withFailureHandler(function(err) {
-          if (container) container.innerHTML = '<div class="alert alert-danger">Error fetching enquiries: ' + err.toString() + '</div>';
-        })
-        .getSalesEnquiries(currentStaffName, currentUserRole);
-    }
-
-    // Render KPI Counts
-    function renderEnquiryCounts(counts) {
-      if (document.getElementById("kpi_enq_total")) document.getElementById("kpi_enq_total").innerText = counts.total || 0;
-      if (document.getElementById("kpi_enq_received")) document.getElementById("kpi_enq_received").innerText = counts.received || 0;
-      if (document.getElementById("kpi_enq_discussion")) document.getElementById("kpi_enq_discussion").innerText = counts.discussion || 0;
-      if (document.getElementById("kpi_enq_followup")) document.getElementById("kpi_enq_followup").innerText = counts.followup || 0;
-      if (document.getElementById("kpi_enq_converted")) document.getElementById("kpi_enq_converted").innerText = counts.converted || 0;
-      if (document.getElementById("kpi_enq_closed")) document.getElementById("kpi_enq_closed").innerText = counts.closed || 0;
-
-      // Update Nav Badge with active (received) enquiries
-      var badge = document.getElementById("enquiryTabBadge");
-      if (badge) {
-        var openCount = (counts.received || 0) + (counts.discussion || 0);
-        if (openCount > 0) {
-          badge.innerText = openCount;
-          badge.style.display = "inline-block";
-        } else {
-          badge.style.display = "none";
-        }
-      }
-    }
-
-    // Render Enquiry Cards
-    function renderEnquiryCards(list) {
-      var container = document.getElementById("enquiryListContainer");
-      if (!container) return;
-
-      if (!list || list.length === 0) {
-        container.innerHTML = '<div class="text-center p-5 bg-white rounded-3 shadow-sm text-muted"><div style="font-size: 2.5em; margin-bottom: 8px;">📋</div><h6 class="fw-bold">No Sales Enquiries Found</h6><p class="small m-0">Click "+ Add Sales Enquiry" to log a new enquiry from a dealer!</p></div>';
-        return;
-      }
-
-      var html = "";
-      list.forEach(function(item) {
-        // Priority border
-        var pClass = "enq-priority-warm";
-        var pIcon = "⚡ Warm";
-        if (item.priority === "Hot") { pClass = "enq-priority-hot"; pIcon = "🔥 Hot"; }
-        else if (item.priority === "Cold") { pClass = "enq-priority-cold"; pIcon = "❄️ Cold"; }
-
-        // Stage badge & stepper calculation
-        var stageBadgeClass = "stage-badge-received";
-        var stageNum = 1;
-        if (item.stage === "Quotation / Discussion") { stageBadgeClass = "stage-badge-discussion"; stageNum = 2; }
-        else if (item.stage === "Follow-up Scheduled") { stageBadgeClass = "stage-badge-followup"; stageNum = 3; }
-        else if (item.stage === "Converted to Order") { stageBadgeClass = "stage-badge-converted"; stageNum = 4; }
-        else if (item.stage === "Enquiry Closed") { stageBadgeClass = "stage-badge-closed"; stageNum = 5; }
-
-        var step1 = stageNum >= 1 ? (stageNum > 1 ? "completed" : "active") : "";
-        var step2 = stageNum >= 2 ? (stageNum > 2 ? "completed" : "active") : "";
-        var step3 = stageNum >= 3 ? (stageNum > 3 ? "completed" : "active") : "";
-        var step4 = stageNum === 4 ? "completed" : (stageNum > 4 ? "" : "");
-        var step5 = stageNum === 5 ? "closed-step" : "";
-
-        var line1 = stageNum >= 2 ? "active" : "";
-        var line2 = stageNum >= 3 ? "active" : "";
-        var line3 = stageNum >= 4 ? "active" : "";
-        var line4 = stageNum === 5 ? "active" : "";
-
-        // Contextual highlights
-        var extraInfo = "";
-        if (item.stage === "Follow-up Scheduled" && item.followUpDate) {
-          extraInfo = '<div class="alert alert-warning py-1 px-2 small fw-bold mb-2">📅 Scheduled Follow-up: ' + item.followUpDate + '</div>';
-        } else if (item.stage === "Converted to Order") {
-          extraInfo = '<div class="alert alert-success py-1 px-2 small fw-bold mb-2">🎉 Converted to Order: ' + (item.linkedOrderId || "YM-Order") + ' | ₹' + (item.finalOrderAmt || item.estValue || 0).toLocaleString('en-IN') + '</div>';
-        } else if (item.stage === "Enquiry Closed" && item.closureReason) {
-          extraInfo = '<div class="alert alert-secondary py-1 px-2 small fw-bold mb-2">❌ Closed Reason: ' + item.closureReason + '</div>';
-        }
-
-        var phoneClean = (item.phone || "").toString().replace(/[^0-9]/g, '');
-        var waLink = phoneClean.length >= 10 ? ('https://wa.me/91' + phoneClean.slice(-10) + '?text=' + encodeURIComponent('Namaste ' + item.dealerName + ' ji, Yash Marketing se contact kar rahe hain aapki sales enquiry ke regarding.')) : '#';
-
-        html += '<div class="enquiry-card p-3 ' + pClass + '" id="card_enq_' + item.enquiryId + '">';
-        
-        // Header Row
-        html += '  <div class="d-flex justify-content-between align-items-center mb-2">';
-        html += '    <div>';
-        html += '      <span class="badge bg-dark fw-bold me-1">' + item.enquiryId + '</span>';
-        html += '      <span class="badge bg-light text-dark border fw-bold me-1">' + pIcon + '</span>';
-        html += '      <span class="badge ' + stageBadgeClass + '">' + item.stage + '</span>';
-        html += '    </div>';
-        html += '    <small class="text-muted fw-bold">' + (item.createdAt ? item.createdAt.split(',')[0] : '') + '</small>';
-        html += '  </div>';
-
-        // Dealer Info & Quick Contacts
-        html += '  <div class="d-flex justify-content-between align-items-start mb-2">';
-        html += '    <div>';
-        html += '      <h5 class="fw-bold text-dark m-0">' + item.dealerName + '</h5>';
-        html += '      <div class="small text-secondary fw-semibold">📍 ' + (item.area || 'General Area') + ' | 📞 ' + item.phone + '</div>';
-        html += '    </div>';
-        html += '    <div class="d-flex gap-2">';
-        html += '      <a href="tel:' + item.phone + '" class="dial-btn" title="Call Dealer">📞</a>';
-        if (waLink !== '#') {
-          html += '      <a href="' + waLink + '" target="_blank" class="dial-btn bg-success text-white" title="WhatsApp Dealer" style="background:#25D366 !important;">💬</a>';
-        }
-        html += '    </div>';
-        html += '  </div>';
-
-        // Products Requirement & Commercials
-        html += '  <div class="p-2 mb-2 rounded" style="background:#f8f9fa; border-left:3px solid #0d6efd;">';
-        html += '    <div class="small fw-bold text-primary mb-1">📦 PRODUCTS REQUIRED:</div>';
-        html += '    <div class="small text-dark fw-semibold" style="white-space:pre-wrap;">' + item.products + '</div>';
-        html += '  </div>';
-
-        html += '  <div class="row g-1 small fw-bold text-muted mb-2">';
-        html += '    <div class="col-6">Est. Value: <span class="text-dark">₹' + (item.estValue || 0).toLocaleString('en-IN') + '</span></div>';
-        html += '    <div class="col-6 text-end">Agent: <span class="text-primary">' + (item.assignedAgent || 'Unassigned') + '</span></div>';
-        html += '  </div>';
-
-        // Contextual Info
-        html += extraInfo;
-
-        // Visual Lifecycle Stepper
-        html += '  <div class="lifecycle-stepper">';
-        html += '    <span class="stepper-step ' + step1 + '">1. Received</span>';
-        html += '    <div class="stepper-line ' + line1 + '"></div>';
-        html += '    <span class="stepper-step ' + step2 + '">2. Discuss</span>';
-        html += '    <div class="stepper-line ' + line2 + '"></div>';
-        html += '    <span class="stepper-step ' + step3 + '">3. Follow-up</span>';
-        html += '    <div class="stepper-line ' + line3 + '"></div>';
-        html += '    <span class="stepper-step ' + step4 + '">4. Converted 🎉</span>';
-        html += '    <div class="stepper-line ' + line4 + '"></div>';
-        html += '    <span class="stepper-step ' + step5 + '">5. Closed</span>';
-        html += '  </div>';
-
-        // Action Button
-        html += '  <div class="d-flex justify-content-end mt-3 pt-2 border-top">';
-        html += '    <button class="btn btn-dark btn-sm fw-bold px-3 d-flex align-items-center gap-1" onclick="openUpdateStageModal('' + item.enquiryId + '')" style="border-radius:8px;">';
-        html += '      <span>⚡ Update Status / Move Stage</span>';
-        html += '    </button>';
-        html += '  </div>';
-
-        html += '</div>';
-      });
-
-      container.innerHTML = html;
-    }
-
-    // Filter by Stage
-    function filterEnquiriesByStage(stage, btnElement) {
-      currentEnquiryFilter = stage;
-      
-      // Update UI button states
-      document.querySelectorAll('.enq-filter-btn').forEach(function(b) {
-        b.classList.remove('active', 'btn-dark');
-        b.classList.add('btn-outline-dark');
-      });
-      if (btnElement) {
-        btnElement.classList.add('active', 'btn-dark');
-        btnElement.classList.remove('btn-outline-dark');
-      }
-
-      if (stage === "ALL") {
-        renderEnquiryCards(allEnquiriesData);
-      } else {
-        var filtered = allEnquiriesData.filter(function(item) {
-          return item.stage === stage;
-        });
-        renderEnquiryCards(filtered);
-      }
-    }
-
-    // Search Enquiries Real-time
-    function searchEnquiries(query) {
-      if (!query || !query.trim()) {
-        filterEnquiriesByStage(currentEnquiryFilter, null);
-        return;
-      }
-      var q = query.toLowerCase().trim();
-      var matches = allEnquiriesData.filter(function(item) {
-        return (item.dealerName && item.dealerName.toLowerCase().includes(q)) ||
-               (item.phone && item.phone.includes(q)) ||
-               (item.area && item.area.toLowerCase().includes(q)) ||
-               (item.products && item.products.toLowerCase().includes(q)) ||
-               (item.enquiryId && item.enquiryId.toLowerCase().includes(q));
-      });
-      renderEnquiryCards(matches);
-    }
-
-    // Open Add Sales Enquiry Modal
-    function openAddEnquiryModal() {
-      // Preload dealers datalist if not already cached
-      if (dealersListCache.length === 0) {
-        google.script.run
-          .withSuccessHandler(function(list) {
-            dealersListCache = list || [];
-            var dl = document.getElementById("dealersDatalist");
-            if (dl) {
-              dl.innerHTML = "";
-              dealersListCache.forEach(function(d) {
-                var opt = document.createElement("option");
-                opt.value = d.name;
-                opt.label = (d.area ? d.area + " - " : "") + d.phone;
-                dl.appendChild(opt);
-              });
-            }
-          })
-          .getDealersForEnquiryDatalist();
-      }
-
-      // Reset form
-      document.getElementById("addEnquiryForm").reset();
-      document.getElementById("newEnqPriority").value = "Warm";
-      
-      var modal = new bootstrap.Modal(document.getElementById("addEnquiryModal"));
-      modal.show();
-    }
-
-    // Handle Dealer Selection Auto-fill
-    function handleDealerSelect(dealerName) {
-      if (!dealerName || dealersListCache.length === 0) return;
-      var match = dealersListCache.find(function(d) {
-        return d.name.toLowerCase() === dealerName.toLowerCase();
-      });
-      if (match) {
-        if (match.phone && !document.getElementById("newEnqPhone").value) {
-          document.getElementById("newEnqPhone").value = match.phone;
-        }
-        if (match.area && !document.getElementById("newEnqArea").value) {
-          document.getElementById("newEnqArea").value = match.area;
-        }
-      }
-    }
-
-    // Submit New Sales Enquiry Form
-    function submitNewSalesEnquiry() {
-      var dName = document.getElementById("newEnqDealer").value.trim();
-      var phone = document.getElementById("newEnqPhone").value.trim();
-      var area = document.getElementById("newEnqArea").value.trim();
-      var products = document.getElementById("newEnqProducts").value.trim();
-      var estVal = document.getElementById("newEnqEstValue").value.trim();
-      var priority = document.getElementById("newEnqPriority").value;
-      var followUp = document.getElementById("newEnqFollowUp").value;
-      var notes = document.getElementById("newEnqNotes").value.trim();
-
-      if (!dName || !phone || !products) {
-        alert("Please fill Dealer Name, Phone, and Products Required.");
-        return;
-      }
-
-      var btn = document.getElementById("saveEnquiryBtn");
-      btn.disabled = true;
-      btn.innerText = "Saving Enquiry...";
-
-      var payload = {
-        dealerName: dName,
-        phone: phone,
-        area: area,
-        products: products,
-        estValue: estVal,
-        priority: priority,
-        followUpDate: followUp,
-        notes: notes,
-        agent: currentStaffName || "Agent"
-      };
-
-      google.script.run
-        .withSuccessHandler(function(res) {
-          btn.disabled = false;
-          btn.innerText = "💾 Save Sales Enquiry";
-          
-          if (res && res.success) {
-            bootstrap.Modal.getInstance(document.getElementById("addEnquiryModal")).hide();
-            alert("✅ " + res.msg);
-            loadSalesEnquiries();
-          } else {
-            alert("❌ " + (res ? res.msg : "Error saving enquiry"));
-          }
-        })
-        .withFailureHandler(function(err) {
-          btn.disabled = false;
-          btn.innerText = "💾 Save Sales Enquiry";
-          alert("Error: " + err.toString());
-        })
-        .addSalesEnquiry(payload);
-    }
-
-    // Open Update Stage Modal
-    function openUpdateStageModal(enquiryId) {
-      var item = allEnquiriesData.find(function(e) { return e.enquiryId === enquiryId; });
-      if (!item) return alert("Enquiry not found");
-
-      document.getElementById("updateEnqId").value = item.enquiryId;
-      document.getElementById("updateStageModalTitle").innerText = item.enquiryId + " - " + item.dealerName;
-      document.getElementById("updateStageModalSubtitle").innerText = "Current Stage: " + item.stage + " | Est: ₹" + (item.estValue || 0).toLocaleString('en-IN');
-      
-      document.getElementById("updateEnqStage").value = item.stage;
-      document.getElementById("updateOrderAmt").value = item.finalOrderAmt || item.estValue || "";
-      document.getElementById("updateOrderItems").value = item.products || "";
-      document.getElementById("updateFollowUpDate").value = item.followUpDate || "";
-      document.getElementById("updateEnqNotes").value = "";
-
-      onStageChange(item.stage);
-
-      var modal = new bootstrap.Modal(document.getElementById("updateStageModal"));
-      modal.show();
-    }
-
-    // Toggle contextual input blocks based on stage
-    function onStageChange(stage) {
-      var fUpBlock = document.getElementById("stageFollowUpBlock");
-      var convBlock = document.getElementById("stageConvertedBlock");
-      var closedBlock = document.getElementById("stageClosedBlock");
-
-      if (fUpBlock) fUpBlock.style.display = (stage === "Follow-up Scheduled") ? "block" : "none";
-      if (convBlock) convBlock.style.display = (stage === "Converted to Order") ? "block" : "none";
-      if (closedBlock) closedBlock.style.display = (stage === "Enquiry Closed") ? "block" : "none";
-    }
-
-    // Submit Stage Update
-    function submitStageUpdate() {
-      var enqId = document.getElementById("updateEnqId").value;
-      var stage = document.getElementById("updateEnqStage").value;
-      var notes = document.getElementById("updateEnqNotes").value.trim();
-      var followUp = document.getElementById("updateFollowUpDate").value;
-      var orderAmt = document.getElementById("updateOrderAmt").value;
-      var orderItems = document.getElementById("updateOrderItems").value;
-      var payMode = document.getElementById("updatePayMode").value;
-      var closeReason = document.getElementById("updateCloseReason").value;
-
-      var btn = document.getElementById("saveStageUpdateBtn");
-      btn.disabled = true;
-      btn.innerText = "Updating Stage...";
-
-      var payload = {
-        enquiryId: enqId,
-        stage: stage,
-        notes: notes,
-        followUpDate: followUp,
-        orderAmt: orderAmt,
-        orderItems: orderItems,
-        payMode: payMode,
-        closingReason: closeReason,
-        staffName: currentStaffName || "Agent"
-      };
-
-      google.script.run
-        .withSuccessHandler(function(res) {
-          btn.disabled = false;
-          btn.innerText = "⚡ Update Stage";
-
-          if (res && res.success) {
-            bootstrap.Modal.getInstance(document.getElementById("updateStageModal")).hide();
-            
-            // Confetti if converted to order!
-            if (stage === "Converted to Order" && typeof confetti !== 'undefined') {
-              confetti({ particleCount: 200, spread: 80, origin: { y: 0.6 } });
-            }
-
-            alert("✅ " + res.msg);
-            loadSalesEnquiries();
-          } else {
-            alert("❌ " + (res ? res.msg : "Error updating stage"));
-          }
-        })
-        .withFailureHandler(function(err) {
-          btn.disabled = false;
-          btn.innerText = "⚡ Update Stage";
-          alert("Error: " + err.toString());
-        })
-        .updateSalesEnquiryStage(payload);
-    }
-
-    // CEO Integration: Open Enquiries Pipeline from CEO Dashboard
-    function openCeoEnquiries() {
-      document.getElementById("ceoDashboard").style.display = "none";
-      document.getElementById("dashboardSection").style.display = "block";
-      document.getElementById("bottomNav").style.setProperty('display', 'flex', 'important');
-      switchModule('enquiryModule', document.querySelector('#moduleTabs a[onclick*="enquiryModule"]'));
-      loadSalesEnquiries();
-    }
-
-  </script>
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
   
   <!-- Confetti Library for Milestone Celebration -->
   <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
@@ -719,6 +316,22 @@
       font-size: 0.82em;
     }
 
+  
+    /* ==========================================
+       CRM LEAD MODULE STYLES
+       ========================================== */
+    .crm-lead-card {
+      border-radius: 14px;
+      margin-bottom: 14px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.06);
+      background: #ffffff;
+      border: 1px solid #eef2f7;
+    }
+    .lead-border-call1 { border-left: 6px solid #0d6efd !important; }
+    .lead-border-callback { border-left: 6px solid #fd7e14 !important; }
+    .lead-border-order { border-left: 6px solid #198754 !important; }
+    .lead-border-bhetli { border-left: 6px solid #20c997 !important; }
+
   </style>
 </head>
 <body>
@@ -755,6 +368,7 @@
         <h5 class="fw-bold m-0 text-dark">🦅 CEO Watchtower</h5>
         <div>
           <button class="btn btn-sm btn-primary fw-bold me-2" onclick="openCeoEnquiries()">💼 Sales Enquiries Pipeline</button>
+          <button class="btn btn-sm btn-success fw-bold me-2" onclick="openCeoCrmLeads()">🎯 CRM Leads</button>
           <button class="btn btn-sm btn-outline-danger fw-bold" onclick="logout()">LOGOUT</button>
         </div>
         <button class="btn btn-sm btn-outline-danger fw-bold" onclick="logout()">LOGOUT</button>
@@ -870,6 +484,10 @@
           <button class="btn btn-primary w-100 py-2 fw-bold shadow-sm d-flex justify-content-center align-items-center gap-2 text-white" onclick="openAddEnquiryModal()" style="border-radius: 10px; background: linear-gradient(135deg, #0d6efd, #0b5ed7); font-size: 0.95em; border: none;">
             <span style="font-size:1.2em;">➕</span>
             <span>Add Sales Enquiry (नयी इंक्वायरी दर्ज करें)</span>
+          </button>
+          <button class="btn btn-success w-100 py-2 mt-2 fw-bold shadow-sm d-flex justify-content-center align-items-center gap-2 text-white" onclick="openCrmLeadModal(null)" style="border-radius: 10px; background: linear-gradient(135deg, #198754, #146c43); font-size: 0.95em; border: none;">
+            <span style="font-size:1.2em;">🎯</span>
+            <span>Add CRM Lead (Call 1 / Call Back / Order / Order Bhetli)</span>
           </button>
         </div>
         
@@ -1065,6 +683,77 @@
         </div>
       </div>
 
+      <!-- MODULE 5: CRM Lead Tracker (Call 1, Call Back, Call Order, Call Order Bhetli) -->
+      <div id="crmLeadModule" class="module-section">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <div>
+            <h5 class="fw-bold text-dark m-0">🎯 CRM Lead Tracker</h5>
+            <small class="text-secondary fw-semibold">Call 1 • Call Back • Call Order • Call Order Bhetli</small>
+          </div>
+          <div class="d-flex gap-2">
+            <button class="btn btn-success fw-bold shadow-sm d-flex align-items-center gap-1" onclick="openCrmLeadModal(null)" style="border-radius: 10px;">
+              <span>➕</span> <span>Add CRM Lead</span>
+            </button>
+            <button class="btn btn-outline-secondary btn-sm" onclick="loadCrmLeads()" title="Refresh CRM Leads" style="border-radius: 8px;">🔄</button>
+          </div>
+        </div>
+
+        <!-- KPI Summary Cards -->
+        <div class="row g-2 mb-3 text-center">
+          <div class="col-4 col-md-2">
+            <div class="card p-2 shadow-sm border-0 bg-white" onclick="filterCrmLeads('ALL', null)" style="cursor:pointer; border-radius:10px;">
+              <small class="text-muted fw-bold d-block" style="font-size:0.7em;">TOTAL</small>
+              <h4 class="fw-bold m-0 text-dark" id="kpi_lead_total">0</h4>
+            </div>
+          </div>
+          <div class="col-4 col-md-2">
+            <div class="card p-2 shadow-sm border-0 bg-white" onclick="filterCrmLeads('Call 1', null)" style="cursor:pointer; border-radius:10px;">
+              <small class="text-primary fw-bold d-block" style="font-size:0.7em;">CALL 1</small>
+              <h4 class="fw-bold m-0 text-primary" id="kpi_lead_call1">0</h4>
+            </div>
+          </div>
+          <div class="col-4 col-md-2">
+            <div class="card p-2 shadow-sm border-0 bg-white" onclick="filterCrmLeads('Call Back', null)" style="cursor:pointer; border-radius:10px;">
+              <small class="text-warning fw-bold d-block" style="font-size:0.7em;">CALL BACK</small>
+              <h4 class="fw-bold m-0 text-warning" id="kpi_lead_callback">0</h4>
+            </div>
+          </div>
+          <div class="col-4 col-md-3">
+            <div class="card p-2 shadow-sm border-0 bg-white" onclick="filterCrmLeads('Call Order', null)" style="cursor:pointer; border-radius:10px;">
+              <small class="text-success fw-bold d-block" style="font-size:0.7em;">CALL ORDER</small>
+              <h4 class="fw-bold m-0 text-success" id="kpi_lead_order">0</h4>
+            </div>
+          </div>
+          <div class="col-4 col-md-3">
+            <div class="card p-2 shadow-sm border-0 bg-white" onclick="filterCrmLeads('Call Order Bhetli', null)" style="cursor:pointer; border-radius:10px;">
+              <small class="fw-bold d-block" style="font-size:0.7em; color:#20c997;">ORDER BHETLI</small>
+              <h4 class="fw-bold m-0" style="color:#20c997;" id="kpi_lead_bhetli">0</h4>
+            </div>
+          </div>
+        </div>
+
+        <!-- Search & Stage Filters -->
+        <div class="card p-3 mb-3 shadow-sm border-0" style="border-radius:12px;">
+          <input type="text" id="crmLeadSearchInput" class="form-control mb-2" placeholder="🔍 Search dealer, phone, area, notes, lead ID..." onkeyup="searchCrmLeads(this.value)">
+          <div class="d-flex flex-wrap gap-1" id="crmLeadFilters">
+            <button class="btn btn-sm btn-dark fw-bold enq-filter-btn lead-filter-btn active" onclick="filterCrmLeads('ALL', this)">All</button>
+            <button class="btn btn-sm btn-outline-primary fw-bold enq-filter-btn lead-filter-btn" onclick="filterCrmLeads('Call 1', this)">📞 Call 1</button>
+            <button class="btn btn-sm btn-outline-warning fw-bold enq-filter-btn lead-filter-btn" onclick="filterCrmLeads('Call Back', this)">🔄 Call Back</button>
+            <button class="btn btn-sm btn-outline-success fw-bold enq-filter-btn lead-filter-btn" onclick="filterCrmLeads('Call Order', this)">🛒 Call Order</button>
+            <button class="btn btn-sm btn-outline-dark fw-bold enq-filter-btn lead-filter-btn" onclick="filterCrmLeads('Call Order Bhetli', this)">🤝 Call Order Bhetli</button>
+          </div>
+        </div>
+
+        <!-- CRM Leads List -->
+        <div id="crmLeadListContainer">
+          <div class="text-center p-4 text-muted">
+            <div class="spinner-border text-success spinner-border-sm" role="status"></div>
+            <span class="ms-2">Loading CRM Leads...</span>
+          </div>
+        </div>
+      </div>
+
+
       
     </div>
   </div>
@@ -1079,6 +768,9 @@
       </li>
       <li class="nav-item flex-fill">
         <a class="nav-link fw-bold" onclick="switchModule('followupModule', this)">📅 Follow-ups</a>
+      </li>
+      <li class="nav-item flex-fill">
+        <a class="nav-link fw-bold" onclick="switchModule('crmLeadModule', this)">🎯 CRM Lead <span id="crmLeadTabBadge" class="badge bg-success rounded-pill" style="display:none; font-size:0.65em;">0</span></a>
       </li>
       <li class="nav-item flex-fill">
         <a class="nav-link fw-bold" onclick="switchModule('enquiryModule', this)">💼 Enquiries <span id="enquiryTabBadge" class="badge bg-danger rounded-pill" style="display:none; font-size:0.65em;">0</span></a>
@@ -1730,12 +1422,15 @@
       if (moduleId === 'enquiryModule' && allEnquiriesData.length === 0) {
         loadSalesEnquiries();
       }
+      if (moduleId === 'crmLeadModule' && allCrmLeadsData.length === 0) {
+        loadCrmLeads();
+      }
       
       document.querySelectorAll('.nav-link').forEach(function(el) { 
         el.classList.remove('active'); 
       });
       
-      element.classList.add('active');
+      if (element) element.classList.add('active');
     }
 
     // --------------------------------------------------
@@ -1788,6 +1483,740 @@
       // Encode for WhatsApp URI
       var encodedUrl = "https://wa.me/?text=" + encodeURIComponent(template);
       window.open(encodedUrl, '_blank');
+    }
+
+  
+    // ==================================================
+    // SALES ENQUIRY PIPELINE JAVASCRIPT ENGINE
+    // ==================================================
+    var allEnquiriesData = [];
+    var currentEnquiryFilter = "ALL";
+    var dealersListCache = [];
+
+    // Load Sales Enquiries from Backend
+    function loadSalesEnquiries() {
+      var container = document.getElementById("enquiryListContainer");
+      if (container) {
+        container.innerHTML = '<div class="text-center p-4 text-muted"><div class="spinner-border text-primary spinner-border-sm" role="status"></div><span class="ms-2">Loading Sales Enquiries...</span></div>';
+      }
+
+      google.script.run
+        .withSuccessHandler(function(res) {
+          if (!res || !res.success) {
+            if (container) container.innerHTML = '<div class="alert alert-warning">Could not load enquiries: ' + (res ? res.error : "Unknown error") + '</div>';
+            return;
+          }
+          allEnquiriesData = res.enquiries || [];
+          renderEnquiryCounts(res.counts || {});
+          renderEnquiryCards(allEnquiriesData);
+        })
+        .withFailureHandler(function(err) {
+          if (container) container.innerHTML = '<div class="alert alert-danger">Error fetching enquiries: ' + err.toString() + '</div>';
+        })
+        .getSalesEnquiries(currentStaffName, currentUserRole);
+    }
+
+    // Render KPI Counts
+    function renderEnquiryCounts(counts) {
+      if (document.getElementById("kpi_enq_total")) document.getElementById("kpi_enq_total").innerText = counts.total || 0;
+      if (document.getElementById("kpi_enq_received")) document.getElementById("kpi_enq_received").innerText = counts.received || 0;
+      if (document.getElementById("kpi_enq_discussion")) document.getElementById("kpi_enq_discussion").innerText = counts.discussion || 0;
+      if (document.getElementById("kpi_enq_followup")) document.getElementById("kpi_enq_followup").innerText = counts.followup || 0;
+      if (document.getElementById("kpi_enq_converted")) document.getElementById("kpi_enq_converted").innerText = counts.converted || 0;
+      if (document.getElementById("kpi_enq_closed")) document.getElementById("kpi_enq_closed").innerText = counts.closed || 0;
+
+      // Update Nav Badge with active (received) enquiries
+      var badge = document.getElementById("enquiryTabBadge");
+      if (badge) {
+        var openCount = (counts.received || 0) + (counts.discussion || 0);
+        if (openCount > 0) {
+          badge.innerText = openCount;
+          badge.style.display = "inline-block";
+        } else {
+          badge.style.display = "none";
+        }
+      }
+    }
+
+    // Render Enquiry Cards
+    function renderEnquiryCards(list) {
+      var container = document.getElementById("enquiryListContainer");
+      if (!container) return;
+
+      if (!list || list.length === 0) {
+        container.innerHTML = '<div class="text-center p-5 bg-white rounded-3 shadow-sm text-muted"><div style="font-size: 2.5em; margin-bottom: 8px;">📋</div><h6 class="fw-bold">No Sales Enquiries Found</h6><p class="small m-0">Click "+ Add Sales Enquiry" to log a new enquiry from a dealer!</p></div>';
+        return;
+      }
+
+      var html = "";
+      list.forEach(function(item) {
+        // Priority border
+        var pClass = "enq-priority-warm";
+        var pIcon = "⚡ Warm";
+        if (item.priority === "Hot") { pClass = "enq-priority-hot"; pIcon = "🔥 Hot"; }
+        else if (item.priority === "Cold") { pClass = "enq-priority-cold"; pIcon = "❄️ Cold"; }
+
+        // Stage badge & stepper calculation
+        var stageBadgeClass = "stage-badge-received";
+        var stageNum = 1;
+        if (item.stage === "Quotation / Discussion") { stageBadgeClass = "stage-badge-discussion"; stageNum = 2; }
+        else if (item.stage === "Follow-up Scheduled") { stageBadgeClass = "stage-badge-followup"; stageNum = 3; }
+        else if (item.stage === "Converted to Order") { stageBadgeClass = "stage-badge-converted"; stageNum = 4; }
+        else if (item.stage === "Enquiry Closed") { stageBadgeClass = "stage-badge-closed"; stageNum = 5; }
+
+        var step1 = stageNum >= 1 ? (stageNum > 1 ? "completed" : "active") : "";
+        var step2 = stageNum >= 2 ? (stageNum > 2 ? "completed" : "active") : "";
+        var step3 = stageNum >= 3 ? (stageNum > 3 ? "completed" : "active") : "";
+        var step4 = stageNum === 4 ? "completed" : (stageNum > 4 ? "" : "");
+        var step5 = stageNum === 5 ? "closed-step" : "";
+
+        var line1 = stageNum >= 2 ? "active" : "";
+        var line2 = stageNum >= 3 ? "active" : "";
+        var line3 = stageNum >= 4 ? "active" : "";
+        var line4 = stageNum === 5 ? "active" : "";
+
+        // Contextual highlights
+        var extraInfo = "";
+        if (item.stage === "Follow-up Scheduled" && item.followUpDate) {
+          extraInfo = '<div class="alert alert-warning py-1 px-2 small fw-bold mb-2">📅 Scheduled Follow-up: ' + item.followUpDate + '</div>';
+        } else if (item.stage === "Converted to Order") {
+          extraInfo = '<div class="alert alert-success py-1 px-2 small fw-bold mb-2">🎉 Converted to Order: ' + (item.linkedOrderId || "YM-Order") + ' | ₹' + (item.finalOrderAmt || item.estValue || 0).toLocaleString('en-IN') + '</div>';
+        } else if (item.stage === "Enquiry Closed" && item.closureReason) {
+          extraInfo = '<div class="alert alert-secondary py-1 px-2 small fw-bold mb-2">❌ Closed Reason: ' + item.closureReason + '</div>';
+        }
+
+        var phoneClean = (item.phone || "").toString().replace(/[^0-9]/g, '');
+        var waLink = phoneClean.length >= 10 ? ('https://wa.me/91' + phoneClean.slice(-10) + '?text=' + encodeURIComponent('Namaste ' + item.dealerName + ' ji, Yash Marketing se contact kar rahe hain aapki sales enquiry ke regarding.')) : '#';
+
+        html += '<div class="enquiry-card p-3 ' + pClass + '" id="card_enq_' + item.enquiryId + '">';
+        
+        // Header Row
+        html += '  <div class="d-flex justify-content-between align-items-center mb-2">';
+        html += '    <div>';
+        html += '      <span class="badge bg-dark fw-bold me-1">' + item.enquiryId + '</span>';
+        html += '      <span class="badge bg-light text-dark border fw-bold me-1">' + pIcon + '</span>';
+        html += '      <span class="badge ' + stageBadgeClass + '">' + item.stage + '</span>';
+        html += '    </div>';
+        html += '    <small class="text-muted fw-bold">' + (item.createdAt ? item.createdAt.split(',')[0] : '') + '</small>';
+        html += '  </div>';
+
+        // Dealer Info & Quick Contacts
+        html += '  <div class="d-flex justify-content-between align-items-start mb-2">';
+        html += '    <div>';
+        html += '      <h5 class="fw-bold text-dark m-0">' + item.dealerName + '</h5>';
+        html += '      <div class="small text-secondary fw-semibold">📍 ' + (item.area || 'General Area') + ' | 📞 ' + item.phone + '</div>';
+        html += '    </div>';
+        html += '    <div class="d-flex gap-2">';
+        html += '      <a href="tel:' + item.phone + '" class="dial-btn" title="Call Dealer">📞</a>';
+        if (waLink !== '#') {
+          html += '      <a href="' + waLink + '" target="_blank" class="dial-btn bg-success text-white" title="WhatsApp Dealer" style="background:#25D366 !important;">💬</a>';
+        }
+        html += '    </div>';
+        html += '  </div>';
+
+        // Products Requirement & Commercials
+        html += '  <div class="p-2 mb-2 rounded" style="background:#f8f9fa; border-left:3px solid #0d6efd;">';
+        html += '    <div class="small fw-bold text-primary mb-1">📦 PRODUCTS REQUIRED:</div>';
+        html += '    <div class="small text-dark fw-semibold" style="white-space:pre-wrap;">' + item.products + '</div>';
+        html += '  </div>';
+
+        html += '  <div class="row g-1 small fw-bold text-muted mb-2">';
+        html += '    <div class="col-6">Est. Value: <span class="text-dark">₹' + (item.estValue || 0).toLocaleString('en-IN') + '</span></div>';
+        html += '    <div class="col-6 text-end">Agent: <span class="text-primary">' + (item.assignedAgent || 'Unassigned') + '</span></div>';
+        html += '  </div>';
+
+        // Contextual Info
+        html += extraInfo;
+
+        // Visual Lifecycle Stepper
+        html += '  <div class="lifecycle-stepper">';
+        html += '    <span class="stepper-step ' + step1 + '">1. Received</span>';
+        html += '    <div class="stepper-line ' + line1 + '"></div>';
+        html += '    <span class="stepper-step ' + step2 + '">2. Discuss</span>';
+        html += '    <div class="stepper-line ' + line2 + '"></div>';
+        html += '    <span class="stepper-step ' + step3 + '">3. Follow-up</span>';
+        html += '    <div class="stepper-line ' + line3 + '"></div>';
+        html += '    <span class="stepper-step ' + step4 + '">4. Converted 🎉</span>';
+        html += '    <div class="stepper-line ' + line4 + '"></div>';
+        html += '    <span class="stepper-step ' + step5 + '">5. Closed</span>';
+        html += '  </div>';
+
+        // Action Button
+        html += '  <div class="d-flex justify-content-end mt-3 pt-2 border-top">';
+        html += '    <button class="btn btn-dark btn-sm fw-bold px-3 d-flex align-items-center gap-1" onclick="openUpdateStageModal(\'' + item.enquiryId + '\')" style="border-radius:8px;">';
+        html += '      <span>⚡ Update Status / Move Stage</span>';
+        html += '    </button>';
+        html += '  </div>';
+
+        html += '</div>';
+      });
+
+      container.innerHTML = html;
+    }
+
+    // Filter by Stage
+    function filterEnquiriesByStage(stage, btnElement) {
+      currentEnquiryFilter = stage;
+      
+      // Update UI button states
+      document.querySelectorAll('.enq-filter-btn').forEach(function(b) {
+        b.classList.remove('active', 'btn-dark');
+        b.classList.add('btn-outline-dark');
+      });
+      if (btnElement) {
+        btnElement.classList.add('active', 'btn-dark');
+        btnElement.classList.remove('btn-outline-dark');
+      }
+
+      if (stage === "ALL") {
+        renderEnquiryCards(allEnquiriesData);
+      } else {
+        var filtered = allEnquiriesData.filter(function(item) {
+          return item.stage === stage;
+        });
+        renderEnquiryCards(filtered);
+      }
+    }
+
+    // Search Enquiries Real-time
+    function searchEnquiries(query) {
+      if (!query || !query.trim()) {
+        filterEnquiriesByStage(currentEnquiryFilter, null);
+        return;
+      }
+      var q = query.toLowerCase().trim();
+      var matches = allEnquiriesData.filter(function(item) {
+        return (item.dealerName && item.dealerName.toLowerCase().includes(q)) ||
+               (item.phone && item.phone.includes(q)) ||
+               (item.area && item.area.toLowerCase().includes(q)) ||
+               (item.products && item.products.toLowerCase().includes(q)) ||
+               (item.enquiryId && item.enquiryId.toLowerCase().includes(q));
+      });
+      renderEnquiryCards(matches);
+    }
+
+    // Open Add Sales Enquiry Modal
+    function openAddEnquiryModal() {
+      // Preload dealers datalist if not already cached
+      if (dealersListCache.length === 0) {
+        google.script.run
+          .withSuccessHandler(function(list) {
+            dealersListCache = list || [];
+            var dl = document.getElementById("dealersDatalist");
+            if (dl) {
+              dl.innerHTML = "";
+              dealersListCache.forEach(function(d) {
+                var opt = document.createElement("option");
+                opt.value = d.name;
+                opt.label = (d.area ? d.area + " - " : "") + d.phone;
+                dl.appendChild(opt);
+              });
+            }
+          })
+          .getDealersForEnquiryDatalist();
+      }
+
+      // Reset form
+      document.getElementById("addEnquiryForm").reset();
+      document.getElementById("newEnqPriority").value = "Warm";
+      
+      var modal = new bootstrap.Modal(document.getElementById("addEnquiryModal"));
+      modal.show();
+    }
+
+    // Handle Dealer Selection Auto-fill
+    function handleDealerSelect(dealerName) {
+      if (!dealerName || dealersListCache.length === 0) return;
+      var match = dealersListCache.find(function(d) {
+        return d.name.toLowerCase() === dealerName.toLowerCase();
+      });
+      if (match) {
+        if (match.phone && !document.getElementById("newEnqPhone").value) {
+          document.getElementById("newEnqPhone").value = match.phone;
+        }
+        if (match.area && !document.getElementById("newEnqArea").value) {
+          document.getElementById("newEnqArea").value = match.area;
+        }
+      }
+    }
+
+    // Submit New Sales Enquiry Form
+    function submitNewSalesEnquiry() {
+      var dName = document.getElementById("newEnqDealer").value.trim();
+      var phone = document.getElementById("newEnqPhone").value.trim();
+      var area = document.getElementById("newEnqArea").value.trim();
+      var products = document.getElementById("newEnqProducts").value.trim();
+      var estVal = document.getElementById("newEnqEstValue").value.trim();
+      var priority = document.getElementById("newEnqPriority").value;
+      var followUp = document.getElementById("newEnqFollowUp").value;
+      var notes = document.getElementById("newEnqNotes").value.trim();
+
+      if (!dName || !phone || !products) {
+        alert("Please fill Dealer Name, Phone, and Products Required.");
+        return;
+      }
+
+      var btn = document.getElementById("saveEnquiryBtn");
+      btn.disabled = true;
+      btn.innerText = "Saving Enquiry...";
+
+      var payload = {
+        dealerName: dName,
+        phone: phone,
+        area: area,
+        products: products,
+        estValue: estVal,
+        priority: priority,
+        followUpDate: followUp,
+        notes: notes,
+        agent: currentStaffName || "Agent"
+      };
+
+      google.script.run
+        .withSuccessHandler(function(res) {
+          btn.disabled = false;
+          btn.innerText = "💾 Save Sales Enquiry";
+          
+          if (res && res.success) {
+            bootstrap.Modal.getInstance(document.getElementById("addEnquiryModal")).hide();
+            alert("✅ " + res.msg);
+            loadSalesEnquiries();
+          } else {
+            alert("❌ " + (res ? res.msg : "Error saving enquiry"));
+          }
+        })
+        .withFailureHandler(function(err) {
+          btn.disabled = false;
+          btn.innerText = "💾 Save Sales Enquiry";
+          alert("Error: " + err.toString());
+        })
+        .addSalesEnquiry(payload);
+    }
+
+    // Open Update Stage Modal
+    function openUpdateStageModal(enquiryId) {
+      var item = allEnquiriesData.find(function(e) { return e.enquiryId === enquiryId; });
+      if (!item) return alert("Enquiry not found");
+
+      document.getElementById("updateEnqId").value = item.enquiryId;
+      document.getElementById("updateStageModalTitle").innerText = item.enquiryId + " - " + item.dealerName;
+      document.getElementById("updateStageModalSubtitle").innerText = "Current Stage: " + item.stage + " | Est: ₹" + (item.estValue || 0).toLocaleString('en-IN');
+      
+      document.getElementById("updateEnqStage").value = item.stage;
+      document.getElementById("updateOrderAmt").value = item.finalOrderAmt || item.estValue || "";
+      document.getElementById("updateOrderItems").value = item.products || "";
+      document.getElementById("updateFollowUpDate").value = item.followUpDate || "";
+      document.getElementById("updateEnqNotes").value = "";
+
+      onStageChange(item.stage);
+
+      var modal = new bootstrap.Modal(document.getElementById("updateStageModal"));
+      modal.show();
+    }
+
+    // Toggle contextual input blocks based on stage
+    function onStageChange(stage) {
+      var fUpBlock = document.getElementById("stageFollowUpBlock");
+      var convBlock = document.getElementById("stageConvertedBlock");
+      var closedBlock = document.getElementById("stageClosedBlock");
+
+      if (fUpBlock) fUpBlock.style.display = (stage === "Follow-up Scheduled") ? "block" : "none";
+      if (convBlock) convBlock.style.display = (stage === "Converted to Order") ? "block" : "none";
+      if (closedBlock) closedBlock.style.display = (stage === "Enquiry Closed") ? "block" : "none";
+    }
+
+    // Submit Stage Update
+    function submitStageUpdate() {
+      var enqId = document.getElementById("updateEnqId").value;
+      var stage = document.getElementById("updateEnqStage").value;
+      var notes = document.getElementById("updateEnqNotes").value.trim();
+      var followUp = document.getElementById("updateFollowUpDate").value;
+      var orderAmt = document.getElementById("updateOrderAmt").value;
+      var orderItems = document.getElementById("updateOrderItems").value;
+      var payMode = document.getElementById("updatePayMode").value;
+      var closeReason = document.getElementById("updateCloseReason").value;
+
+      var btn = document.getElementById("saveStageUpdateBtn");
+      btn.disabled = true;
+      btn.innerText = "Updating Stage...";
+
+      var payload = {
+        enquiryId: enqId,
+        stage: stage,
+        notes: notes,
+        followUpDate: followUp,
+        orderAmt: orderAmt,
+        orderItems: orderItems,
+        payMode: payMode,
+        closingReason: closeReason,
+        staffName: currentStaffName || "Agent"
+      };
+
+      google.script.run
+        .withSuccessHandler(function(res) {
+          btn.disabled = false;
+          btn.innerText = "⚡ Update Stage";
+
+          if (res && res.success) {
+            bootstrap.Modal.getInstance(document.getElementById("updateStageModal")).hide();
+            
+            // Confetti if converted to order!
+            if (stage === "Converted to Order" && typeof confetti !== 'undefined') {
+              confetti({ particleCount: 200, spread: 80, origin: { y: 0.6 } });
+            }
+
+            alert("✅ " + res.msg);
+            loadSalesEnquiries();
+          } else {
+            alert("❌ " + (res ? res.msg : "Error updating stage"));
+          }
+        })
+        .withFailureHandler(function(err) {
+          btn.disabled = false;
+          btn.innerText = "⚡ Update Stage";
+          alert("Error: " + err.toString());
+        })
+        .updateSalesEnquiryStage(payload);
+    }
+
+    // CEO Integration: Open Enquiries Pipeline from CEO Dashboard
+    function openCeoEnquiries() {
+      document.getElementById("ceoDashboard").style.display = "none";
+      document.getElementById("dashboardSection").style.display = "block";
+      document.getElementById("bottomNav").style.setProperty('display', 'flex', 'important');
+      switchModule('enquiryModule', document.querySelector('#moduleTabs a[onclick*="enquiryModule"]'));
+      loadSalesEnquiries();
+    }
+
+
+    // ==================================================
+    // CRM LEAD ENGINE JAVASCRIPT (Call 1, Call Back, Call Order, Call Order Bhetli)
+    // ==================================================
+    var allCrmLeadsData = [];
+    var currentCrmLeadFilter = "ALL";
+
+    function loadCrmLeads() {
+      var container = document.getElementById("crmLeadListContainer");
+      if (container) {
+        container.innerHTML = '<div class="text-center p-4 text-muted"><div class="spinner-border text-success spinner-border-sm" role="status"></div><span class="ms-2">Loading CRM Leads...</span></div>';
+      }
+      google.script.run
+        .withSuccessHandler(function(res) {
+          if (!res || !res.success) {
+            if (container) container.innerHTML = '<div class="alert alert-warning">Could not load CRM Leads: ' + (res ? res.error : "Unknown error") + '</div>';
+            return;
+          }
+          allCrmLeadsData = res.leads || [];
+          renderCrmLeadCounts(res.counts || {});
+          renderCrmLeadCards(allCrmLeadsData);
+        })
+        .withFailureHandler(function(err) {
+          if (container) container.innerHTML = '<div class="alert alert-danger">Error fetching CRM Leads: ' + err.toString() + '</div>';
+        })
+        .getCrmLeads(currentStaffName, currentUserRole);
+    }
+
+    function renderCrmLeadCounts(counts) {
+      if (document.getElementById("kpi_lead_total")) document.getElementById("kpi_lead_total").innerText = counts.total || 0;
+      if (document.getElementById("kpi_lead_call1")) document.getElementById("kpi_lead_call1").innerText = counts.call1 || 0;
+      if (document.getElementById("kpi_lead_callback")) document.getElementById("kpi_lead_callback").innerText = counts.callBack || 0;
+      if (document.getElementById("kpi_lead_order")) document.getElementById("kpi_lead_order").innerText = counts.callOrder || 0;
+      if (document.getElementById("kpi_lead_bhetli")) document.getElementById("kpi_lead_bhetli").innerText = counts.callOrderBhetli || 0;
+
+      var badge = document.getElementById("crmLeadTabBadge");
+      if (badge) {
+        var pending = (counts.call1 || 0) + (counts.callBack || 0);
+        if (pending > 0) {
+          badge.innerText = pending;
+          badge.style.display = "inline-block";
+        } else {
+          badge.style.display = "none";
+        }
+      }
+    }
+
+    function renderCrmLeadCards(list) {
+      var container = document.getElementById("crmLeadListContainer");
+      if (!container) return;
+
+      if (!list || list.length === 0) {
+        container.innerHTML = '<div class="text-center p-5 bg-white rounded-3 shadow-sm text-muted"><div style="font-size: 2.5em; margin-bottom: 8px;">🎯</div><h6 class="fw-bold">No CRM Leads Found</h6><p class="small m-0">Click "+ Add CRM Lead" to log Call 1, Call Back, Call Order, or Call Order Bhetli!</p></div>';
+        return;
+      }
+
+      var html = "";
+      list.forEach(function(item) {
+        var borderCls = "lead-border-call1";
+        var badgeCls = "bg-primary text-white";
+        var statusIcon = "📞";
+        if (item.status === "Call Back") { borderCls = "lead-border-callback"; badgeCls = "bg-warning text-dark"; statusIcon = "🔄"; }
+        else if (item.status === "Call Order") { borderCls = "lead-border-order"; badgeCls = "bg-success text-white"; statusIcon = "🛒"; }
+        else if (item.status === "Call Order Bhetli") { borderCls = "lead-border-bhetli"; badgeCls = "bg-info text-dark"; statusIcon = "🤝"; }
+
+        var phoneClean = (item.phone || "").toString().replace(/[^0-9]/g, '');
+        var waLink = phoneClean.length >= 10 ? ('https://wa.me/91' + phoneClean.slice(-10) + '?text=' + encodeURIComponent('Namaste ' + item.dealerName + ' ji, Yash Marketing se call kiya tha.')) : '#';
+
+        html += '<div class="crm-lead-card p-3 ' + borderCls + '" id="card_lead_' + item.leadId + '">';
+        html += '  <div class="d-flex justify-content-between align-items-center mb-2">';
+        html += '    <div>';
+        html += '      <span class="badge bg-dark fw-bold me-1">' + item.leadId + '</span>';
+        html += '      <span class="badge ' + badgeCls + ' fw-bold">' + statusIcon + ' ' + item.status + '</span>';
+        html += '    </div>';
+        html += '    <small class="text-muted fw-bold">' + (item.createdAt ? item.createdAt.split(',')[0] : '') + '</small>';
+        html += '  </div>';
+
+        html += '  <div class="d-flex justify-content-between align-items-start mb-2">';
+        html += '    <div>';
+        html += '      <h5 class="fw-bold text-dark m-0">' + item.dealerName + '</h5>';
+        html += '      <div class="small text-secondary fw-semibold">📍 ' + (item.area || 'General') + ' | 📞 ' + item.phone + '</div>';
+        html += '    </div>';
+        html += '    <div class="d-flex gap-2">';
+        html += '      <a href="tel:' + item.phone + '" class="dial-btn" title="Call Dealer">📞</a>';
+        if (waLink !== '#') {
+          html += '      <a href="' + waLink + '" target="_blank" class="dial-btn bg-success text-white" title="WhatsApp" style="background:#25D366 !important;">💬</a>';
+        }
+        html += '    </div>';
+        html += '  </div>';
+
+        if (item.callBackDate) {
+          html += '  <div class="alert alert-warning py-1 px-2 small fw-bold mb-2">📅 Call Back Date: ' + item.callBackDate + '</div>';
+        }
+
+        if ((item.status === "Call Order" || item.status === "Call Order Bhetli") && item.orderAmt > 0) {
+          html += '  <div class="alert alert-success py-2 px-2 small fw-bold mb-2">💰 Order Amount: ₹' + Number(item.orderAmt).toLocaleString('en-IN') + (item.linkedOrderId ? ' | Order ID: ' + item.linkedOrderId : '') + (item.orderItems ? '<br><span class="text-dark fw-normal">Items: ' + item.orderItems + '</span>' : '') + '</div>';
+        }
+
+        if (item.audioUrl) {
+          html += '  <div class="mb-2 p-2 rounded bg-light border d-flex justify-content-between align-items-center">';
+          html += '    <span class="small fw-bold text-primary">🎙️ Call Recording Attached</span>';
+          html += '    <a href="' + item.audioUrl + '" target="_blank" class="btn btn-sm btn-outline-primary fw-bold py-0 px-2">▶ Play / Open</a>';
+          html += '  </div>';
+        }
+
+        if (item.notes) {
+          html += '  <div class="p-2 mb-2 rounded small text-dark" style="background:#f8f9fa; white-space:pre-wrap;">' + item.notes + '</div>';
+        }
+
+        html += '  <div class="d-flex justify-content-between align-items-center mt-2 pt-2 border-top">';
+        html += '    <small class="text-muted fw-bold">Agent: ' + (item.assignedAgent || 'Staff') + '</small>';
+        html += '    <button class="btn btn-dark btn-sm fw-bold px-3" onclick="openCrmLeadModal(\'' + item.leadId + '\')" style="border-radius:8px;">⚡ Update / Add Recording</button>';
+        html += '  </div>';
+        html += '</div>';
+      });
+
+      container.innerHTML = html;
+    }
+
+    function filterCrmLeads(status, btnElement) {
+      currentCrmLeadFilter = status;
+      document.querySelectorAll('.lead-filter-btn').forEach(function(b) {
+        b.classList.remove('active', 'btn-dark');
+        b.classList.add('btn-outline-dark');
+      });
+      if (btnElement) {
+        btnElement.classList.add('active', 'btn-dark');
+        btnElement.classList.remove('btn-outline-dark');
+      }
+      if (status === "ALL") {
+        renderCrmLeadCards(allCrmLeadsData);
+      } else {
+        renderCrmLeadCards(allCrmLeadsData.filter(function(item) { return item.status === status; }));
+      }
+    }
+
+    function searchCrmLeads(query) {
+      if (!query || !query.trim()) {
+        filterCrmLeads(currentCrmLeadFilter, null);
+        return;
+      }
+      var q = query.toLowerCase().trim();
+      var matches = allCrmLeadsData.filter(function(item) {
+        return (item.dealerName && item.dealerName.toLowerCase().includes(q)) ||
+               (item.phone && item.phone.includes(q)) ||
+               (item.area && item.area.toLowerCase().includes(q)) ||
+               (item.notes && item.notes.toLowerCase().includes(q)) ||
+               (item.leadId && item.leadId.toLowerCase().includes(q));
+      });
+      renderCrmLeadCards(matches);
+    }
+
+    function preloadDealersDatalist_() {
+      if (dealersListCache.length === 0) {
+        google.script.run
+          .withSuccessHandler(function(list) {
+            dealersListCache = list || [];
+            var dl = document.getElementById("dealersDatalist");
+            if (dl) {
+              dl.innerHTML = "";
+              dealersListCache.forEach(function(d) {
+                var opt = document.createElement("option");
+                opt.value = d.name;
+                opt.label = (d.area ? d.area + " - " : "") + d.phone;
+                dl.appendChild(opt);
+              });
+            }
+          })
+          .getDealersForEnquiryDatalist();
+      }
+    }
+
+    function handleCrmLeadDealerSelect(dealerName) {
+      if (!dealerName || dealersListCache.length === 0) return;
+      var match = dealersListCache.find(function(d) {
+        return d.name.toLowerCase() === dealerName.toLowerCase();
+      });
+      if (match) {
+        if (match.phone && !document.getElementById("crmLeadPhone").value) {
+          document.getElementById("crmLeadPhone").value = match.phone;
+        }
+        if (match.area && !document.getElementById("crmLeadArea").value) {
+          document.getElementById("crmLeadArea").value = match.area;
+        }
+      }
+    }
+
+    function onCrmLeadStatusChange(status) {
+      var cbBlock = document.getElementById("crmLeadCallBackBlock");
+      var ordBlock = document.getElementById("crmLeadOrderBlock");
+      var amtInput = document.getElementById("crmLeadOrderAmt");
+      var isOrder = (status === "Call Order" || status === "Call Order Bhetli");
+      if (cbBlock) cbBlock.style.display = isOrder ? "none" : "block";
+      if (ordBlock) ordBlock.style.display = isOrder ? "block" : "none";
+      if (amtInput) amtInput.required = isOrder;
+    }
+
+    function openCrmLeadModal(leadId) {
+      preloadDealersDatalist_();
+      document.getElementById("crmLeadForm").reset();
+      document.getElementById("crmLeadEditId").value = leadId || "";
+      var existingAudioEl = document.getElementById("crmLeadExistingAudio");
+
+      if (leadId) {
+        var item = allCrmLeadsData.find(function(l) { return l.leadId === leadId; });
+        if (!item) return alert("Lead not found");
+        document.getElementById("crmLeadModalTitle").innerText = "⚡ Update " + item.leadId;
+        document.getElementById("crmLeadModalSubtitle").innerText = item.dealerName + " (" + item.phone + ")";
+        document.getElementById("crmLeadDealer").value = item.dealerName;
+        document.getElementById("crmLeadDealer").readOnly = true;
+        document.getElementById("crmLeadPhone").value = item.phone;
+        document.getElementById("crmLeadPhone").readOnly = true;
+        document.getElementById("crmLeadArea").value = item.area || "";
+        document.getElementById("crmLeadStatus").value = item.status || "Call 1";
+        document.getElementById("crmLeadOrderAmt").value = item.orderAmt > 0 ? item.orderAmt : "";
+        document.getElementById("crmLeadOrderItems").value = item.orderItems || "";
+        document.getElementById("crmLeadCallBackDate").value = item.callBackDate || "";
+        if (existingAudioEl) {
+          if (item.audioUrl) {
+            existingAudioEl.innerHTML = 'Existing recording: <a href="' + item.audioUrl + '" target="_blank">Listen</a> (Upload new file to replace)';
+            existingAudioEl.style.display = "block";
+          } else {
+            existingAudioEl.style.display = "none";
+          }
+        }
+        onCrmLeadStatusChange(item.status || "Call 1");
+      } else {
+        document.getElementById("crmLeadModalTitle").innerText = "🎯 Add CRM Lead";
+        document.getElementById("crmLeadModalSubtitle").innerText = "Call 1 • Call Back • Call Order • Call Order Bhetli";
+        document.getElementById("crmLeadDealer").readOnly = false;
+        document.getElementById("crmLeadPhone").readOnly = false;
+        document.getElementById("crmLeadStatus").value = "Call 1";
+        if (existingAudioEl) existingAudioEl.style.display = "none";
+        onCrmLeadStatusChange("Call 1");
+      }
+
+      var modal = new bootstrap.Modal(document.getElementById("crmLeadModal"));
+      modal.show();
+    }
+
+    function submitCrmLead() {
+      var editId = document.getElementById("crmLeadEditId").value.trim();
+      var dealerName = document.getElementById("crmLeadDealer").value.trim();
+      var phone = document.getElementById("crmLeadPhone").value.trim();
+      var area = document.getElementById("crmLeadArea").value.trim();
+      var status = document.getElementById("crmLeadStatus").value;
+      var orderAmt = document.getElementById("crmLeadOrderAmt").value.trim();
+      var orderItems = document.getElementById("crmLeadOrderItems").value.trim();
+      var payMode = document.getElementById("crmLeadPayMode").value;
+      var callBackDate = document.getElementById("crmLeadCallBackDate").value;
+      var notes = document.getElementById("crmLeadNotes").value.trim();
+      var fileInput = document.getElementById("crmLeadAudio");
+
+      if (!dealerName || !phone) {
+        alert("Please enter Dealer Name and Phone Number.");
+        return;
+      }
+      if ((status === "Call Order" || status === "Call Order Bhetli") && (!orderAmt || parseFloat(orderAmt) <= 0)) {
+        alert("Please enter Order Amount (Kitne ki order hai).");
+        return;
+      }
+
+      var btn = document.getElementById("saveCrmLeadBtn");
+      btn.disabled = true;
+      btn.innerText = "Saving...";
+
+      var sendToBackend = function(audioBase64, fileName) {
+        var payload = {
+          leadId: editId,
+          dealerName: dealerName,
+          phone: phone,
+          area: area,
+          status: status,
+          orderAmt: orderAmt,
+          orderItems: orderItems,
+          payMode: payMode,
+          callBackDate: callBackDate,
+          notes: notes,
+          audioBase64: audioBase64,
+          fileName: fileName,
+          agent: currentStaffName || "Agent",
+          staffName: currentStaffName || "Agent"
+        };
+
+        var runner = google.script.run
+          .withSuccessHandler(function(res) {
+            btn.disabled = false;
+            btn.innerText = "💾 Save CRM Lead";
+            if (res && res.success) {
+              bootstrap.Modal.getInstance(document.getElementById("crmLeadModal")).hide();
+              if ((status === "Call Order" || status === "Call Order Bhetli") && typeof confetti !== 'undefined') {
+                confetti({ particleCount: 150, spread: 70, origin: { y: 0.6 } });
+              }
+              alert("✅ " + res.msg);
+              loadCrmLeads();
+            } else {
+              alert("❌ " + (res ? res.msg : "Error saving CRM Lead"));
+            }
+          })
+          .withFailureHandler(function(err) {
+            btn.disabled = false;
+            btn.innerText = "💾 Save CRM Lead";
+            alert("Error: " + err.toString());
+          });
+
+        if (editId) {
+          runner.updateCrmLeadStatus(payload);
+        } else {
+          runner.addCrmLead(payload);
+        }
+      };
+
+      if (fileInput && fileInput.files && fileInput.files[0]) {
+        var reader = new FileReader();
+        reader.onloadend = function(e) {
+          sendToBackend(e.target.result, fileInput.files[0].name);
+        };
+        reader.readAsDataURL(fileInput.files[0]);
+      } else {
+        sendToBackend(null, null);
+      }
+    }
+
+    function openCeoCrmLeads() {
+      document.getElementById("ceoDashboard").style.display = "none";
+      document.getElementById("dashboardSection").style.display = "block";
+      document.getElementById("bottomNav").style.setProperty('display', 'flex', 'important');
+      switchModule('crmLeadModule', document.querySelector('#moduleTabs a[onclick*="crmLeadModule"]'));
+      loadCrmLeads();
     }
 
   </script>
@@ -1935,6 +2364,103 @@
             <button type="button" class="btn btn-light flex-fill fw-bold" data-bs-dismiss="modal">Cancel</button>
             <button type="button" id="saveStageUpdateBtn" class="btn btn-dark flex-fill fw-bold" onclick="submitStageUpdate()">⚡ Update Stage</button>
           </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ============================================== -->
+  <!-- MODAL: ADD / UPDATE CRM LEAD                   -->
+  <!-- ============================================== -->
+  <div class="modal fade" id="crmLeadModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content shadow-lg border-0" style="border-radius: 16px;">
+        <div class="modal-header bg-success text-white" style="border-top-left-radius: 16px; border-top-right-radius: 16px;">
+          <div>
+            <h5 class="modal-title fw-bold m-0" id="crmLeadModalTitle">🎯 Add CRM Lead</h5>
+            <small class="text-white-50" id="crmLeadModalSubtitle">Log Call 1, Call Back, Call Order, or Call Order Bhetli</small>
+          </div>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body p-3">
+          <form id="crmLeadForm" onsubmit="event.preventDefault(); submitCrmLead();">
+            <input type="hidden" id="crmLeadEditId">
+
+            <div class="mb-2">
+              <label class="form-label fw-bold small text-secondary">Dealer Name *</label>
+              <input type="text" id="crmLeadDealer" class="form-control" list="dealersDatalist" placeholder="Type or select dealer" required onchange="handleCrmLeadDealerSelect(this.value)">
+            </div>
+
+            <div class="row g-2 mb-2">
+              <div class="col-7">
+                <label class="form-label fw-bold small text-secondary">Phone Number *</label>
+                <input type="tel" id="crmLeadPhone" class="form-control" placeholder="10-digit phone" required>
+              </div>
+              <div class="col-5">
+                <label class="form-label fw-bold small text-secondary">Area / City</label>
+                <input type="text" id="crmLeadArea" class="form-control" placeholder="e.g. Pune, Surat">
+              </div>
+            </div>
+
+            <div class="mb-2">
+              <label class="form-label fw-bold small text-secondary">Call Outcome / Lead Option *</label>
+              <select id="crmLeadStatus" class="form-select form-select-lg fw-bold" onchange="onCrmLeadStatusChange(this.value)" required>
+                <option value="Call 1">📞 Call 1 (Not Picked / 1st Attempt)</option>
+                <option value="Call Back">🔄 Call Back (2 din / Baad me call karna hai)</option>
+                <option value="Call Order">🛒 Call Order (Order Received)</option>
+                <option value="Call Order Bhetli">🤝 Call Order Bhetli (Order Confirmed)</option>
+              </select>
+            </div>
+
+            <!-- Call Back Date Block (Shown for Call 1 / Call Back) -->
+            <div id="crmLeadCallBackBlock" class="mb-2 p-2 bg-light rounded border border-warning">
+              <label class="form-label fw-bold small text-warning mb-1">📅 Next Call Back Date (Kab call karna hai?)</label>
+              <input type="date" id="crmLeadCallBackDate" class="form-control">
+            </div>
+
+            <!-- Order Amount Block (Shown for Call Order / Call Order Bhetli) -->
+            <div id="crmLeadOrderBlock" class="mb-2 p-3 bg-light rounded border border-success" style="display:none;">
+              <div class="small fw-bold text-success mb-2">💰 ORDER DETAILS (Kitne ka order hai?)</div>
+              <div class="row g-2 mb-2">
+                <div class="col-6">
+                  <label class="form-label fw-bold small text-secondary">Order Amount (₹) *</label>
+                  <input type="number" id="crmLeadOrderAmt" class="form-control fw-bold" placeholder="e.g. 15000" min="1">
+                </div>
+                <div class="col-6">
+                  <label class="form-label fw-bold small text-secondary">Payment Mode</label>
+                  <select id="crmLeadPayMode" class="form-select">
+                    <option value="Cash">Cash</option>
+                    <option value="UPI / Online">UPI / Online</option>
+                    <option value="Cheque">Cheque</option>
+                    <option value="Credit / Bill" selected>Credit / Bill</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label class="form-label fw-bold small text-secondary">Order Items / Details</label>
+                <input type="text" id="crmLeadOrderItems" class="form-control" placeholder="e.g. 20 pcs Boat Earbuds, 10 pcs Powerbank">
+              </div>
+            </div>
+
+            <!-- Call Recording Upload -->
+            <div class="mb-2 p-2 bg-light rounded border">
+              <label class="form-label fw-bold small text-primary mb-1">🎙️ Call Recording Upload (Audio File)</label>
+              <input type="file" id="crmLeadAudio" class="form-control form-control-sm" accept="audio/*">
+              <small id="crmLeadExistingAudio" class="text-muted d-block mt-1" style="display:none;"></small>
+            </div>
+
+            <!-- Notes / Remarks -->
+            <div class="mb-3">
+              <label class="form-label fw-bold small text-secondary">Call Notes / Remarks</label>
+              <textarea id="crmLeadNotes" class="form-control" rows="2" placeholder="e.g. Dealer ne call nahi uthaya, 2 din baad call karne bola..."></textarea>
+            </div>
+
+            <div class="d-flex gap-2">
+              <button type="button" class="btn btn-light flex-fill fw-bold" data-bs-dismiss="modal">Cancel</button>
+              <button type="submit" id="saveCrmLeadBtn" class="btn btn-success flex-fill fw-bold">💾 Save CRM Lead</button>
+            </div>
+          </form>
         </div>
       </div>
     </div>
