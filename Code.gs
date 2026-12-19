@@ -1267,3 +1267,125 @@ function updateCrmLeadStatus(payload) {
     return { success: false, msg: "Error updating CRM Lead: " + err.toString() };
   }
 }
+
+
+// ==============================================================================
+// COD PAYMENT TRACKER ENGINE (CODE.GS)
+// Tracks which delivered COD orders have received payment entry vs pending
+// ==============================================================================
+
+function getCodPaymentTrackerSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName("COD Payment Tracker");
+  if (!sheet) {
+    sheet = ss.insertSheet("COD Payment Tracker");
+    sheet.appendRow([
+      "OrderID",
+      "ShopName",
+      "DealerPhone",
+      "OrderAmount",
+      "PaidAmount",
+      "PaymentMode",
+      "RefUTR",
+      "Status",
+      "VerifiedBy",
+      "Timestamp"
+    ]);
+    sheet.getRange(1, 1, 1, 10).setFontWeight("bold").setBackground("#0f172a").setFontColor("#ffffff");
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function getCodPaymentStatuses() {
+  try {
+    const sheet = getCodPaymentTrackerSheet_();
+    const lastRow = sheet.getLastRow();
+    const statuses = {};
+    if (lastRow > 1) {
+      const data = sheet.getRange(2, 1, lastRow - 1, 10).getValues();
+      data.forEach(row => {
+        const orderId = String(row[0] || "").trim();
+        if (!orderId) return;
+        statuses[orderId] = {
+          orderId: orderId,
+          shopName: String(row[1] || ""),
+          phone: String(row[2] || ""),
+          orderAmount: Number(row[3] || 0),
+          paidAmount: Number(row[4] || 0),
+          mode: String(row[5] || "Cash"),
+          ref: String(row[6] || ""),
+          status: String(row[7] || "PAID"),
+          verifiedBy: String(row[8] || "Staff"),
+          timestamp: row[9] ? new Date(row[9]).toISOString() : ""
+        };
+      });
+    }
+    return { success: true, statuses: statuses };
+  } catch (err) {
+    Logger.log("getCodPaymentStatuses Error: " + err.toString());
+    return { success: false, statuses: {}, msg: err.toString() };
+  }
+}
+
+function markCodPaymentEntry(payload) {
+  try {
+    if (!payload || !payload.orderId) {
+      return { success: false, msg: "Order ID missing!" };
+    }
+    const sheet = getCodPaymentTrackerSheet_();
+    const lastRow = sheet.getLastRow();
+    const orderId = String(payload.orderId).trim();
+    const now = new Date();
+
+    const rowValues = [
+      orderId,
+      String(payload.shopName || "Dealer"),
+      String(payload.phone || ""),
+      Number(payload.orderAmount || 0),
+      Number(payload.paidAmount || payload.orderAmount || 0),
+      String(payload.mode || "Cash"),
+      String(payload.ref || ""),
+      String(payload.status || "PAID"),
+      String(payload.verifiedBy || "CRM Staff"),
+      now
+    ];
+
+    let targetRow = -1;
+    if (lastRow > 1) {
+      const ids = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+      for (let i = 0; i < ids.length; i++) {
+        if (String(ids[i][0] || "").trim() === orderId) {
+          targetRow = i + 2;
+          break;
+        }
+      }
+    }
+
+    if (targetRow !== -1) {
+      sheet.getRange(targetRow, 1, 1, 10).setValues([rowValues]);
+    } else {
+      sheet.appendRow(rowValues);
+    }
+
+    return {
+      success: true,
+      record: {
+        orderId: orderId,
+        shopName: rowValues[1],
+        phone: rowValues[2],
+        orderAmount: rowValues[3],
+        paidAmount: rowValues[4],
+        mode: rowValues[5],
+        ref: rowValues[6],
+        status: rowValues[7],
+        verifiedBy: rowValues[8],
+        timestamp: now.toISOString()
+      },
+      msg: "COD Payment status updated to " + rowValues[7]
+    };
+  } catch (err) {
+    Logger.log("markCodPaymentEntry Error: " + err.toString());
+    return { success: false, msg: "Error saving COD payment: " + err.toString() };
+  }
+}
