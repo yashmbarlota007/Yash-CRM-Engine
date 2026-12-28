@@ -1389,3 +1389,321 @@ function markCodPaymentEntry(payload) {
     return { success: false, msg: "Error saving COD payment: " + err.toString() };
   }
 }
+
+
+// ==============================================================================
+// PAYMENT FOLLOW-UP ENGINE (OUTSTANDING AUTO-SYNC + MANUAL TRACKING)
+// ==============================================================================
+
+/**
+ * HELPER: GET OR CREATE "Payment Followups" SHEET
+ */
+function getPaymentFollowupsSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName("Payment Followups");
+  if (!sheet) {
+    sheet = ss.insertSheet("Payment Followups");
+    sheet.appendRow([
+      "Followup ID",         // Col 1: A
+      "Created At",          // Col 2: B
+      "Dealer Name",         // Col 3: C
+      "Phone",               // Col 4: D
+      "Area",                // Col 5: E
+      "With Bill Due",       // Col 6: F
+      "Without Bill Due",    // Col 7: G
+      "Total Due",           // Col 8: H
+      "Received Amount",     // Col 9: I
+      "Remaining Due",       // Col 10: J
+      "Status",              // Col 11: K (Pending, Promise to Pay, Partial Paid, Full Paid / Collected, Dispute / Not Picking)
+      "Promise Date",        // Col 12: L
+      "Payment Mode",        // Col 13: M
+      "Call Recording",      // Col 14: N
+      "Notes / Remarks",     // Col 15: O
+      "Assigned Agent",      // Col 16: P
+      "Last Updated At"      // Col 17: Q
+    ]);
+    sheet.getRange(1, 1, 1, 17).setFontWeight("bold").setBackground("#fff3cd");
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+/**
+ * GET PAYMENT FOLLOWUPS
+ * Merges "Payment Followups" tracking rows with live "Outstanding" sheet dues
+ * and enriches dealer phone/area from "Dealer Database".
+ */
+function getPaymentFollowups(staffName, role) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const outSheet = ss.getSheetByName("Outstanding");
+    const dbSheet = ss.getSheetByName("Dealer Database");
+    const pfSheet = getPaymentFollowupsSheet_();
+
+    // 1. Build dealer phone/area map from Dealer Database
+    let dealerContactMap = {};
+    if (dbSheet) {
+      const dbData = dbSheet.getDataRange().getValues();
+      for (let i = 1; i < dbData.length; i++) {
+        let dPhone = dbData[i][0] ? dbData[i][0].toString().trim() : "";
+        let dName = dbData[i][1] ? dbData[i][1].toString().trim() : "";
+        let dArea = dbData[i][2] ? dbData[i][2].toString().trim() : "";
+        if (dName) {
+          let key = dName.toLowerCase();
+          if (!dealerContactMap[key]) {
+            dealerContactMap[key] = { phone: dPhone, area: dArea, rawName: dName };
+          }
+        }
+      }
+    }
+
+    // 2. Build live Outstanding map (same structure as getBeatPlan)
+    let outstandingMap = {};
+    if (outSheet) {
+      const outData = outSheet.getDataRange().getValues();
+      for (let i = 1; i < outData.length; i++) {
+        let nameWB = outData[i][0] ? outData[i][0].toString().trim() : "";
+        let amtWB = parseFloat(outData[i][1]) || 0;
+        let nameWOB = outData[i][3] ? outData[i][3].toString().trim() : "";
+        let amtWOB = parseFloat(outData[i][4]) || 0;
+
+        if (nameWB) {
+          let k = nameWB.toLowerCase();
+          if (!outstandingMap[k]) outstandingMap[k] = { rawName: nameWB, withBill: 0, withoutBill: 0 };
+          outstandingMap[k].withBill += amtWB;
+        }
+        if (nameWOB) {
+          let k = nameWOB.toLowerCase();
+          if (!outstandingMap[k]) outstandingMap[k] = { rawName: nameWOB, withBill: 0, withoutBill: 0 };
+          outstandingMap[k].withoutBill += amtWOB;
+        }
+      }
+    }
+
+    // 3. Read existing Payment Followups rows
+    const pfData = pfSheet.getDataRange().getValues();
+    let list = [];
+    let trackedDealers = {};
+    let counts = {
+      total: 0,
+      pending: 0,
+      promised: 0,
+      partial: 0,
+      collected: 0,
+      dispute: 0,
+      totalDueAmt: 0,
+      totalCollectedAmt: 0
+    };
+
+    for (let i = 1; i < pfData.length; i++) {
+      let row = pfData[i];
+      let fId = row[0];
+      if (!fId) continue;
+
+      let dName = (row[2] || "").toString().trim();
+      let dKey = dName.toLowerCase();
+      trackedDealers[dKey] = true;
+
+      let contact = dealerContactMap[dKey] || {};
+      let phone = (row[3] || contact.phone || "").toString().trim();
+      let area = (row[4] || contact.area || "").toString().trim();
+      let withBill = parseFloat(row[5]) || 0;
+      let withoutBill = parseFloat(row[6]) || 0;
+      let totalDue = parseFloat(row[7]) || (withBill + withoutBill);
+      let receivedAmt = parseFloat(row[8]) || 0;
+      let remainingDue = row[9] !== "" && row[9] !== null ? (parseFloat(row[9]) || 0) : Math.max(0, totalDue - receivedAmt);
+      let status = (row[10] || "Pending").toString().trim();
+      let promiseDate = row[11] ? (row[11] instanceof Date ? row[11].toLocaleDateString('en-IN') : String(row[11])) : "";
+      let payMode = (row[12] || "").toString().trim();
+      let audioUrl = (row[13] || "").toString().trim();
+      let notes = (row[14] || "").toString().trim();
+      let agent = (row[15] || "").toString().trim();
+      let lastUpdated = row[16] ? new Date(row[16]).toLocaleString('en-IN') : "";
+
+      counts.total++;
+      counts.totalDueAmt += remainingDue;
+      counts.totalCollectedAmt += receivedAmt;
+      if (status === "Pending") counts.pending++;
+      else if (status === "Promise to Pay") counts.promised++;
+      else if (status === "Partial Paid") counts.partial++;
+      else if (status === "Full Paid / Collected") counts.collected++;
+      else if (status === "Dispute / Not Picking") counts.dispute++;
+
+      list.unshift({
+        followupId: fId,
+        source: "tracked",
+        dealerName: dName,
+        phone: phone,
+        area: area,
+        withBill: withBill,
+        withoutBill: withoutBill,
+        totalDue: totalDue,
+        receivedAmt: receivedAmt,
+        remainingDue: remainingDue,
+        status: status,
+        promiseDate: promiseDate,
+        payMode: payMode,
+        audioUrl: audioUrl,
+        notes: notes,
+        assignedAgent: agent,
+        lastUpdated: lastUpdated
+      });
+    }
+
+    // 4. Append untracked Outstanding dealers (with > 0 due), sorted highest due first
+    let autoList = [];
+    for (let k in outstandingMap) {
+      if (trackedDealers[k]) continue;
+      let entry = outstandingMap[k];
+      let tot = (entry.withBill || 0) + (entry.withoutBill || 0);
+      if (tot <= 0) continue;
+
+      let contact = dealerContactMap[k] || {};
+      counts.total++;
+      counts.pending++;
+      counts.totalDueAmt += tot;
+
+      autoList.push({
+        followupId: "",
+        source: "outstanding",
+        dealerName: entry.rawName,
+        phone: contact.phone || "",
+        area: contact.area || "",
+        withBill: entry.withBill || 0,
+        withoutBill: entry.withoutBill || 0,
+        totalDue: tot,
+        receivedAmt: 0,
+        remainingDue: tot,
+        status: "Pending",
+        promiseDate: "",
+        payMode: "",
+        audioUrl: "",
+        notes: "Auto-synced from Outstanding sheet",
+        assignedAgent: "",
+        lastUpdated: ""
+      });
+    }
+
+    autoList.sort(function(a, b) { return b.totalDue - a.totalDue; });
+
+    return {
+      success: true,
+      followups: list.concat(autoList),
+      counts: counts
+    };
+  } catch (err) {
+    Logger.log("getPaymentFollowups Error: " + err.toString());
+    return { success: false, followups: [], counts: {}, error: err.toString() };
+  }
+}
+
+/**
+ * SAVE OR UPDATE PAYMENT FOLLOW-UP
+ * Creates a new tracked row in "Payment Followups" or updates an existing one.
+ * Uploads call recording to Google Drive if attached.
+ */
+function savePaymentFollowup(payload) {
+  try {
+    const sheet = getPaymentFollowupsSheet_();
+    const data = sheet.getDataRange().getValues();
+    const timestamp = new Date();
+
+    const fId = (payload.followupId || "").toString().trim();
+    const dealerName = (payload.dealerName || "").toString().trim();
+    const phone = (payload.phone || "").toString().trim();
+    const area = (payload.area || "").toString().trim();
+    const withBill = parseFloat(payload.withBill) || 0;
+    const withoutBill = parseFloat(payload.withoutBill) || 0;
+    const totalDue = parseFloat(payload.totalDue) || (withBill + withoutBill);
+    const receivedNow = parseFloat(payload.receivedNow) || 0;
+    const status = (payload.status || "Pending").toString().trim();
+    const promiseDate = (payload.promiseDate || "").toString().trim();
+    const payMode = (payload.payMode || "").toString().trim();
+    const notesUpdate = (payload.notes || "").toString().trim();
+    const staffName = (payload.staffName || "Agent").toString().trim();
+
+    let targetRow = -1;
+    let existingRow = null;
+    if (fId) {
+      for (let i = 1; i < data.length; i++) {
+        if (data[i][0] && data[i][0].toString().trim() === fId) {
+          targetRow = i + 1;
+          existingRow = data[i];
+          break;
+        }
+      }
+    }
+
+    let audioUrl = existingRow ? (existingRow[13] || "") : "";
+    if (payload.audioBase64) {
+      let uploaded = uploadCrmAudioToDrive_(payload.audioBase64, payload.fileName || ((fId || "PAY") + "_recording.mp3"));
+      if (uploaded) audioUrl = uploaded;
+    }
+
+    if (targetRow === -1) {
+      const newId = "PAY-" + Math.floor(10000 + Math.random() * 90000);
+      const remainingDue = status === "Full Paid / Collected" ? 0 : Math.max(0, totalDue - receivedNow);
+      const finalReceived = status === "Full Paid / Collected" && receivedNow === 0 ? totalDue : receivedNow;
+      const noteHistory = `[${timestamp.toLocaleString('en-IN')}] ${status} by ${staffName}${receivedNow > 0 ? ' (Recd: ₹' + receivedNow + ' via ' + (payMode || 'Cash') + ')' : ''}${promiseDate ? ' [Promise: ' + promiseDate + ']' : ''}${notesUpdate ? ': ' + notesUpdate : ''}`;
+
+      sheet.appendRow([
+        newId,
+        timestamp,
+        dealerName,
+        phone,
+        area,
+        withBill,
+        withoutBill,
+        totalDue,
+        finalReceived,
+        remainingDue,
+        status,
+        promiseDate,
+        payMode,
+        audioUrl,
+        noteHistory,
+        staffName,
+        timestamp
+      ]);
+
+      return {
+        success: true,
+        followupId: newId,
+        audioUrl: audioUrl,
+        msg: `Payment Follow-up ${newId} saved (${status})!`
+      };
+    } else {
+      const prevReceived = parseFloat(existingRow[8]) || 0;
+      const newTotalReceived = status === "Full Paid / Collected" && receivedNow === 0 && prevReceived === 0 ? totalDue : (prevReceived + receivedNow);
+      const remainingDue = status === "Full Paid / Collected" ? 0 : Math.max(0, totalDue - newTotalReceived);
+      const prevNotes = existingRow[14] || "";
+      const newEntry = `[${timestamp.toLocaleString('en-IN')}] ${status} by ${staffName}${receivedNow > 0 ? ' (Recd: ₹' + receivedNow + ' via ' + (payMode || 'Cash') + ')' : ''}${promiseDate ? ' [Promise: ' + promiseDate + ']' : ''}${notesUpdate ? ': ' + notesUpdate : ''}`;
+      const combinedNotes = prevNotes ? (prevNotes + "\n" + newEntry) : newEntry;
+
+      sheet.getRange(targetRow, 4).setValue(phone);
+      sheet.getRange(targetRow, 5).setValue(area);
+      sheet.getRange(targetRow, 6).setValue(withBill);
+      sheet.getRange(targetRow, 7).setValue(withoutBill);
+      sheet.getRange(targetRow, 8).setValue(totalDue);
+      sheet.getRange(targetRow, 9).setValue(newTotalReceived);
+      sheet.getRange(targetRow, 10).setValue(remainingDue);
+      sheet.getRange(targetRow, 11).setValue(status);
+      sheet.getRange(targetRow, 12).setValue(promiseDate);
+      if (payMode) sheet.getRange(targetRow, 13).setValue(payMode);
+      if (audioUrl) sheet.getRange(targetRow, 14).setValue(audioUrl);
+      sheet.getRange(targetRow, 15).setValue(combinedNotes);
+      sheet.getRange(targetRow, 16).setValue(staffName);
+      sheet.getRange(targetRow, 17).setValue(timestamp);
+
+      return {
+        success: true,
+        followupId: fId,
+        audioUrl: audioUrl,
+        msg: `Payment Follow-up ${fId} updated to "${status}"!`
+      };
+    }
+  } catch (err) {
+    Logger.log("savePaymentFollowup Error: " + err.toString());
+    return { success: false, msg: "Error saving Payment Follow-up: " + err.toString() };
+  }
+}
