@@ -332,6 +332,23 @@
     .lead-border-order { border-left: 6px solid #198754 !important; }
     .lead-border-bhetli { border-left: 6px solid #20c997 !important; }
 
+  
+    /* ==========================================
+       PAYMENT FOLLOW-UP MODULE STYLES
+       ========================================== */
+    .pay-card {
+      border-radius: 14px;
+      margin-bottom: 14px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.06);
+      background: #ffffff;
+      border: 1px solid #eef2f7;
+    }
+    .pay-border-pending { border-left: 6px solid #dc3545 !important; }
+    .pay-border-promised { border-left: 6px solid #fd7e14 !important; }
+    .pay-border-partial { border-left: 6px solid #0dcaf0 !important; }
+    .pay-border-collected { border-left: 6px solid #198754 !important; }
+    .pay-border-dispute { border-left: 6px solid #6c757d !important; }
+
   </style>
 </head>
 <body>
@@ -369,6 +386,7 @@
         <div>
           <button class="btn btn-sm btn-primary fw-bold me-2" onclick="openCeoEnquiries()">💼 Sales Enquiries Pipeline</button>
           <button class="btn btn-sm btn-success fw-bold me-2" onclick="openCeoCrmLeads()">🎯 CRM Leads</button>
+          <button class="btn btn-sm btn-warning fw-bold me-2" onclick="openCeoPayments()">💰 Payments</button>
           <button class="btn btn-sm btn-warning fw-bold me-2 text-dark" onclick="openCeoCodPending()">💰 COD Pending</button>
           <button class="btn btn-sm btn-info fw-bold me-2 text-dark" onclick="openCeoStep9Calls()">📞 Step 9 Calls</button>
           <button class="btn btn-sm btn-outline-danger fw-bold" onclick="logout()">LOGOUT</button>
@@ -490,6 +508,10 @@
           <button class="btn btn-success w-100 py-2 mt-2 fw-bold shadow-sm d-flex justify-content-center align-items-center gap-2 text-white" onclick="openCrmLeadModal(null)" style="border-radius: 10px; background: linear-gradient(135deg, #198754, #146c43); font-size: 0.95em; border: none;">
             <span style="font-size:1.2em;">🎯</span>
             <span>Add CRM Lead (Call 1 / Call Back / Order / Order Bhetli)</span>
+          </button>
+          <button class="btn btn-warning w-100 py-2 mt-2 fw-bold shadow-sm d-flex justify-content-center align-items-center gap-2 text-dark" onclick="openPaymentFollowupTab()" style="border-radius: 10px; font-size: 0.95em; border: none;">
+            <span style="font-size:1.2em;">💰</span>
+            <span>Payment Follow-up (पेमेंट कलेक्शन & रिमाइंडर)</span>
           </button>
         </div>
         
@@ -755,6 +777,78 @@
         </div>
       </div>
 
+      <!-- MODULE 6: Payment Follow-up Tracker (Outstanding + Manual) -->
+      <div id="paymentModule" class="module-section">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <div>
+            <h5 class="fw-bold text-dark m-0">💰 Payment Follow-up</h5>
+            <small class="text-secondary fw-semibold">Outstanding Dues • Promise Dates • Collection & Recordings</small>
+          </div>
+          <div class="d-flex gap-2">
+            <button class="btn btn-warning fw-bold shadow-sm d-flex align-items-center gap-1 text-dark" onclick="openPaymentFollowupModal(null)" style="border-radius: 10px;">
+              <span>➕</span> <span>Add Follow-up</span>
+            </button>
+            <button class="btn btn-outline-secondary btn-sm" onclick="loadPaymentFollowups()" title="Refresh Payments" style="border-radius: 8px;">🔄</button>
+          </div>
+        </div>
+
+        <!-- KPI Summary Cards -->
+        <div class="row g-2 mb-3 text-center">
+          <div class="col-6 col-md-3">
+            <div class="card p-2 shadow-sm border-0 bg-white" onclick="filterPaymentFollowups('ALL', null)" style="cursor:pointer; border-radius:10px;">
+              <small class="text-danger fw-bold d-block" style="font-size:0.7em;">TOTAL BALANCE DUE</small>
+              <h5 class="fw-bold m-0 text-danger" id="kpi_pay_total_due">₹0</h5>
+            </div>
+          </div>
+          <div class="col-6 col-md-3">
+            <div class="card p-2 shadow-sm border-0 bg-white" onclick="filterPaymentFollowups('Full Paid / Collected', null)" style="cursor:pointer; border-radius:10px;">
+              <small class="text-success fw-bold d-block" style="font-size:0.7em;">COLLECTED</small>
+              <h5 class="fw-bold m-0 text-success" id="kpi_pay_collected_amt">₹0</h5>
+            </div>
+          </div>
+          <div class="col-4 col-md-2">
+            <div class="card p-2 shadow-sm border-0 bg-white" onclick="filterPaymentFollowups('Pending', null)" style="cursor:pointer; border-radius:10px;">
+              <small class="text-danger fw-bold d-block" style="font-size:0.7em;">PENDING</small>
+              <h5 class="fw-bold m-0 text-dark" id="kpi_pay_pending">0</h5>
+            </div>
+          </div>
+          <div class="col-4 col-md-2">
+            <div class="card p-2 shadow-sm border-0 bg-white" onclick="filterPaymentFollowups('Promise to Pay', null)" style="cursor:pointer; border-radius:10px;">
+              <small class="text-warning fw-bold d-block" style="font-size:0.7em;">PROMISED</small>
+              <h5 class="fw-bold m-0 text-warning" id="kpi_pay_promised">0</h5>
+            </div>
+          </div>
+          <div class="col-4 col-md-2">
+            <div class="card p-2 shadow-sm border-0 bg-white" onclick="filterPaymentFollowups('Partial Paid', null)" style="cursor:pointer; border-radius:10px;">
+              <small class="text-info fw-bold d-block" style="font-size:0.7em;">PARTIAL</small>
+              <h5 class="fw-bold m-0 text-info" id="kpi_pay_partial">0</h5>
+            </div>
+          </div>
+        </div>
+
+        <!-- Search & Filter Bar -->
+        <div class="card p-3 mb-3 shadow-sm border-0" style="border-radius:12px;">
+          <input type="text" id="paymentSearchInput" class="form-control mb-2" placeholder="🔍 Search dealer, phone, area, notes..." onkeyup="searchPaymentFollowups(this.value)">
+          <div class="d-flex flex-wrap gap-1" id="paymentFilters">
+            <button class="btn btn-sm btn-dark fw-bold enq-filter-btn pay-filter-btn active" onclick="filterPaymentFollowups('ALL', this)">All</button>
+            <button class="btn btn-sm btn-outline-danger fw-bold enq-filter-btn pay-filter-btn" onclick="filterPaymentFollowups('Pending', this)">⏳ Pending</button>
+            <button class="btn btn-sm btn-outline-warning fw-bold enq-filter-btn pay-filter-btn" onclick="filterPaymentFollowups('Promise to Pay', this)">📅 Promise to Pay</button>
+            <button class="btn btn-sm btn-outline-info fw-bold enq-filter-btn pay-filter-btn" onclick="filterPaymentFollowups('Partial Paid', this)">💵 Partial Paid</button>
+            <button class="btn btn-sm btn-outline-success fw-bold enq-filter-btn pay-filter-btn" onclick="filterPaymentFollowups('Full Paid / Collected', this)">✅ Collected</button>
+            <button class="btn btn-sm btn-outline-secondary fw-bold enq-filter-btn pay-filter-btn" onclick="filterPaymentFollowups('Dispute / Not Picking', this)">⚠️ Dispute / No Ans</button>
+          </div>
+        </div>
+
+        <!-- Payment Follow-up Cards List -->
+        <div id="paymentListContainer">
+          <div class="text-center p-4 text-muted">
+            <div class="spinner-border text-warning spinner-border-sm" role="status"></div>
+            <span class="ms-2">Loading Payment Follow-ups...</span>
+          </div>
+        </div>
+      </div>
+
+
       <!-- ============================================== -->
       <!-- MODULE: COD PAYMENT PENDING TRACKER            -->
       <!-- ============================================== -->
@@ -890,6 +984,9 @@
       </li>
       <li class="nav-item flex-fill">
         <a class="nav-link fw-bold" onclick="switchModule('enquiryModule', this)">💼 Enquiries <span id="enquiryTabBadge" class="badge bg-danger rounded-pill" style="display:none; font-size:0.65em;">0</span></a>
+      </li>
+      <li class="nav-item flex-fill">
+        <a class="nav-link fw-bold" onclick="switchModule('paymentModule', this)">💰 Payment <span id="paymentTabBadge" class="badge bg-danger rounded-pill" style="display:none; font-size:0.65em;">0</span></a>
       </li>
       <li class="nav-item flex-fill">
         <a class="nav-link fw-bold" onclick="switchModule('campaignModule', this)">🚀 Tools</a>
@@ -1540,6 +1637,9 @@
       }
       if (moduleId === 'crmLeadModule' && allCrmLeadsData.length === 0) {
         loadCrmLeads();
+      }
+      if (moduleId === 'paymentModule' && allPaymentFollowupsData.length === 0) {
+        loadPaymentFollowups();
       }
       if (moduleId === 'codPendingModule' && allCodOrdersData.length === 0) {
         loadCodPendingOrders(false);
@@ -2893,7 +2993,331 @@
       loadStep9Calls(false);
     }
 
-</script>
+
+
+    // ==================================================
+    // PAYMENT FOLLOW-UP ENGINE JAVASCRIPT
+    // ==================================================
+    var allPaymentFollowupsData = [];
+    var currentPaymentFilter = "ALL";
+
+    function openPaymentFollowupTab() {
+      var tabEl = document.querySelector('#moduleTabs a[onclick*="paymentModule"]');
+      switchModule('paymentModule', tabEl);
+    }
+
+    function openCeoPayments() {
+      document.getElementById("ceoDashboard").style.display = "none";
+      document.getElementById("dashboardSection").style.display = "block";
+      document.getElementById("bottomNav").style.setProperty('display', 'flex', 'important');
+      openPaymentFollowupTab();
+      loadPaymentFollowups();
+    }
+
+    function loadPaymentFollowups() {
+      var container = document.getElementById("paymentListContainer");
+      if (container) {
+        container.innerHTML = '<div class="text-center p-4 text-muted"><div class="spinner-border text-warning spinner-border-sm" role="status"></div><span class="ms-2">Loading Payment Follow-ups...</span></div>';
+      }
+      google.script.run
+        .withSuccessHandler(function(res) {
+          if (!res || !res.success) {
+            if (container) container.innerHTML = '<div class="alert alert-warning">Could not load Payment Follow-ups: ' + (res ? res.error : "Unknown error") + '</div>';
+            return;
+          }
+          allPaymentFollowupsData = res.followups || [];
+          renderPaymentCounts(res.counts || {});
+          filterPaymentFollowups(currentPaymentFilter, null);
+        })
+        .withFailureHandler(function(err) {
+          if (container) container.innerHTML = '<div class="alert alert-danger">Error fetching Payment Follow-ups: ' + err.toString() + '</div>';
+        })
+        .getPaymentFollowups(currentStaffName, currentUserRole);
+    }
+
+    function renderPaymentCounts(counts) {
+      if (document.getElementById("kpi_pay_total_due")) document.getElementById("kpi_pay_total_due").innerText = "₹" + Number(counts.totalDueAmt || 0).toLocaleString('en-IN');
+      if (document.getElementById("kpi_pay_collected_amt")) document.getElementById("kpi_pay_collected_amt").innerText = "₹" + Number(counts.totalCollectedAmt || 0).toLocaleString('en-IN');
+      if (document.getElementById("kpi_pay_pending")) document.getElementById("kpi_pay_pending").innerText = counts.pending || 0;
+      if (document.getElementById("kpi_pay_promised")) document.getElementById("kpi_pay_promised").innerText = counts.promised || 0;
+      if (document.getElementById("kpi_pay_partial")) document.getElementById("kpi_pay_partial").innerText = counts.partial || 0;
+
+      var badge = document.getElementById("paymentTabBadge");
+      if (badge) {
+        var activePending = (counts.pending || 0) + (counts.promised || 0) + (counts.partial || 0);
+        if (activePending > 0) {
+          badge.innerText = activePending;
+          badge.style.display = "inline-block";
+        } else {
+          badge.style.display = "none";
+        }
+      }
+    }
+
+    function renderPaymentCards(list) {
+      var container = document.getElementById("paymentListContainer");
+      if (!container) return;
+
+      if (!list || list.length === 0) {
+        container.innerHTML = '<div class="text-center p-5 bg-white rounded-3 shadow-sm text-muted"><div style="font-size: 2.5em; margin-bottom: 8px;">💰</div><h6 class="fw-bold">No Payment Follow-ups Found</h6><p class="small m-0">Click "+ Add Follow-up" or update Outstanding sheet to track payments!</p></div>';
+        return;
+      }
+
+      var html = "";
+      list.forEach(function(item, idx) {
+        var borderCls = "pay-border-pending";
+        var badgeCls = "bg-danger text-white";
+        var icon = "⏳";
+        if (item.status === "Promise to Pay") { borderCls = "pay-border-promised"; badgeCls = "bg-warning text-dark"; icon = "📅"; }
+        else if (item.status === "Partial Paid") { borderCls = "pay-border-partial"; badgeCls = "bg-info text-dark"; icon = "💵"; }
+        else if (item.status === "Full Paid / Collected") { borderCls = "pay-border-collected"; badgeCls = "bg-success text-white"; icon = "✅"; }
+        else if (item.status === "Dispute / Not Picking") { borderCls = "pay-border-dispute"; badgeCls = "bg-secondary text-white"; icon = "⚠️"; }
+
+        var phoneClean = (item.phone || "").toString().replace(/[^0-9]/g, '');
+        var waMsg = 'Namaste ' + item.dealerName + ' ji, Yash Marketing se payment reminder hai. Aapka pending balance ₹' + Number(item.remainingDue || 0).toLocaleString('en-IN') + ' hai. Kripya payment update dein. Dhanyavaad!';
+        var waLink = phoneClean.length >= 10 ? ('https://wa.me/91' + phoneClean.slice(-10) + '?text=' + encodeURIComponent(waMsg)) : '#';
+
+        var safeKey = item.followupId ? item.followupId : ('OUT_' + idx);
+
+        html += '<div class="pay-card p-3 ' + borderCls + '">';
+        html += '  <div class="d-flex justify-content-between align-items-center mb-2">';
+        html += '    <div>';
+        html += '      <span class="badge bg-dark fw-bold me-1">' + (item.followupId || 'OUTSTANDING') + '</span>';
+        html += '      <span class="badge ' + badgeCls + ' fw-bold">' + icon + ' ' + item.status + '</span>';
+        html += '    </div>';
+        html += '    <small class="text-muted fw-bold">' + (item.lastUpdated ? item.lastUpdated.split(',')[0] : 'Live Due') + '</small>';
+        html += '  </div>';
+
+        html += '  <div class="d-flex justify-content-between align-items-start mb-2">';
+        html += '    <div>';
+        html += '      <h5 class="fw-bold text-dark m-0">' + item.dealerName + '</h5>';
+        html += '      <div class="small text-secondary fw-semibold">📍 ' + (item.area || 'General') + ' | 📞 ' + (item.phone || 'No Phone') + '</div>';
+        html += '    </div>';
+        html += '    <div class="d-flex gap-2">';
+        if (item.phone) {
+          html += '      <a href="tel:' + item.phone + '" class="dial-btn" title="Call Dealer">📞</a>';
+        }
+        if (waLink !== '#') {
+          html += '      <a href="' + waLink + '" target="_blank" class="dial-btn bg-success text-white" title="Send WhatsApp Payment Reminder" style="background:#25D366 !important;">💬</a>';
+        }
+        html += '    </div>';
+        html += '  </div>';
+
+        html += '  <div class="p-2 mb-2 rounded border" style="background:#fff9f9;">';
+        html += '    <div class="row g-1 text-center small">';
+        html += '      <div class="col-4 border-end"><span class="text-muted d-block" style="font-size:0.75em;">With Bill</span><strong class="text-dark">₹' + Number(item.withBill || 0).toLocaleString('en-IN') + '</strong></div>';
+        html += '      <div class="col-4 border-end"><span class="text-muted d-block" style="font-size:0.75em;">Without Bill</span><strong class="text-dark">₹' + Number(item.withoutBill || 0).toLocaleString('en-IN') + '</strong></div>';
+        html += '      <div class="col-4"><span class="text-danger d-block fw-bold" style="font-size:0.75em;">Balance Due</span><strong class="text-danger">₹' + Number(item.remainingDue || 0).toLocaleString('en-IN') + '</strong></div>';
+        html += '    </div>';
+        if (item.receivedAmt > 0) {
+          html += '    <div class="text-center small text-success fw-bold mt-1 pt-1 border-top">Received: ₹' + Number(item.receivedAmt).toLocaleString('en-IN') + (item.payMode ? ' (' + item.payMode + ')' : '') + '</div>';
+        }
+        html += '  </div>';
+
+        if (item.promiseDate) {
+          html += '  <div class="alert alert-warning py-1 px-2 small fw-bold mb-2">📅 Promise / Follow-up Date: ' + item.promiseDate + '</div>';
+        }
+
+        if (item.audioUrl) {
+          html += '  <div class="mb-2 p-2 rounded bg-light border d-flex justify-content-between align-items-center">';
+          html += '    <span class="small fw-bold text-primary">🎙️ Call Recording Attached</span>';
+          html += '    <a href="' + item.audioUrl + '" target="_blank" class="btn btn-sm btn-outline-primary fw-bold py-0 px-2">▶ Play / Open</a>';
+          html += '  </div>';
+        }
+
+        if (item.notes) {
+          html += '  <div class="p-2 mb-2 rounded small text-dark" style="background:#f8f9fa; white-space:pre-wrap;">' + item.notes + '</div>';
+        }
+
+        html += '  <div class="d-flex justify-content-between align-items-center mt-2 pt-2 border-top">';
+        html += '    <small class="text-muted fw-bold">' + (item.assignedAgent ? 'By: ' + item.assignedAgent : 'From Outstanding') + '</small>';
+        html += '    <button class="btn btn-warning btn-sm fw-bold px-3 text-dark" onclick="openPaymentFollowupModal(\'' + encodeURIComponent(item.dealerName) + '\', \'' + (item.followupId || '') + '\')" style="border-radius:8px;">⚡ Update Payment</button>';
+        html += '  </div>';
+        html += '</div>';
+      });
+
+      container.innerHTML = html;
+    }
+
+    function filterPaymentFollowups(status, btnElement) {
+      currentPaymentFilter = status;
+      if (btnElement) {
+        document.querySelectorAll('.pay-filter-btn').forEach(function(b) {
+          b.classList.remove('active', 'btn-dark');
+          b.classList.add('btn-outline-dark');
+        });
+        btnElement.classList.add('active', 'btn-dark');
+        btnElement.classList.remove('btn-outline-dark');
+      }
+      if (status === "ALL") {
+        renderPaymentCards(allPaymentFollowupsData);
+      } else {
+        renderPaymentCards(allPaymentFollowupsData.filter(function(item) { return item.status === status; }));
+      }
+    }
+
+    function searchPaymentFollowups(query) {
+      if (!query || !query.trim()) {
+        filterPaymentFollowups(currentPaymentFilter, null);
+        return;
+      }
+      var q = query.toLowerCase().trim();
+      var matches = allPaymentFollowupsData.filter(function(item) {
+        return (item.dealerName && item.dealerName.toLowerCase().includes(q)) ||
+               (item.phone && item.phone.includes(q)) ||
+               (item.area && item.area.toLowerCase().includes(q)) ||
+               (item.notes && item.notes.toLowerCase().includes(q)) ||
+               (item.followupId && item.followupId.toLowerCase().includes(q));
+      });
+      renderPaymentCards(matches);
+    }
+
+    function handlePayDealerSelect(dealerName) {
+      if (!dealerName || dealersListCache.length === 0) return;
+      var match = dealersListCache.find(function(d) {
+        return d.name.toLowerCase() === dealerName.toLowerCase();
+      });
+      if (match) {
+        if (match.phone && !document.getElementById("payPhone").value) {
+          document.getElementById("payPhone").value = match.phone;
+        }
+        if (match.area && !document.getElementById("payArea").value) {
+          document.getElementById("payArea").value = match.area;
+        }
+      }
+    }
+
+    function recalcPayTotal() {
+      var wb = parseFloat(document.getElementById("payWithBill").value) || 0;
+      var wob = parseFloat(document.getElementById("payWithoutBill").value) || 0;
+      document.getElementById("payTotalDueDisplay").innerText = "₹" + (wb + wob).toLocaleString('en-IN');
+    }
+
+    function onPayStatusChange(status) {
+      var pBlock = document.getElementById("payPromiseBlock");
+      var rBlock = document.getElementById("payReceivedBlock");
+      if (pBlock) pBlock.style.display = (status === "Full Paid / Collected") ? "none" : "block";
+      if (rBlock) rBlock.style.display = (status === "Partial Paid" || status === "Full Paid / Collected") ? "block" : "none";
+    }
+
+    function openPaymentFollowupModal(encodedDealerName, followupId) {
+      preloadDealersDatalist_();
+      document.getElementById("paymentFollowupForm").reset();
+      var existingAudioEl = document.getElementById("payExistingAudio");
+
+      var item = null;
+      if (followupId) {
+        item = allPaymentFollowupsData.find(function(x) { return x.followupId === followupId; });
+      } else if (encodedDealerName) {
+        var decName = decodeURIComponent(encodedDealerName);
+        item = allPaymentFollowupsData.find(function(x) { return x.dealerName === decName; });
+      }
+
+      if (item) {
+        document.getElementById("payEditId").value = item.followupId || "";
+        document.getElementById("payModalTitle").innerText = "⚡ Update Payment Follow-up";
+        document.getElementById("payModalSubtitle").innerText = item.dealerName + " (Balance: ₹" + Number(item.remainingDue || 0).toLocaleString('en-IN') + ")";
+        document.getElementById("payDealer").value = item.dealerName;
+        document.getElementById("payDealer").readOnly = true;
+        document.getElementById("payPhone").value = item.phone || "";
+        document.getElementById("payArea").value = item.area || "";
+        document.getElementById("payWithBill").value = item.withBill || 0;
+        document.getElementById("payWithoutBill").value = item.withoutBill || 0;
+        document.getElementById("payStatus").value = item.status || "Pending";
+        document.getElementById("payPromiseDate").value = item.promiseDate || "";
+        recalcPayTotal();
+        onPayStatusChange(item.status || "Pending");
+        if (existingAudioEl) {
+          if (item.audioUrl) {
+            existingAudioEl.innerHTML = 'Existing recording: <a href="' + item.audioUrl + '" target="_blank">Listen</a>';
+            existingAudioEl.style.display = "block";
+          } else {
+            existingAudioEl.style.display = "none";
+          }
+        }
+      } else {
+        document.getElementById("payEditId").value = "";
+        document.getElementById("payModalTitle").innerText = "💰 Add Payment Follow-up";
+        document.getElementById("payModalSubtitle").innerText = "Track Outstanding, Promise Date & Collection";
+        document.getElementById("payDealer").readOnly = false;
+        document.getElementById("payStatus").value = "Pending";
+        recalcPayTotal();
+        onPayStatusChange("Pending");
+        if (existingAudioEl) existingAudioEl.style.display = "none";
+      }
+
+      var modal = new bootstrap.Modal(document.getElementById("paymentFollowupModal"));
+      modal.show();
+    }
+
+    function submitPaymentFollowup() {
+      var dealerName = document.getElementById("payDealer").value.trim();
+      if (!dealerName) return alert("Please enter Dealer Name.");
+
+      var wb = parseFloat(document.getElementById("payWithBill").value) || 0;
+      var wob = parseFloat(document.getElementById("payWithoutBill").value) || 0;
+      var status = document.getElementById("payStatus").value;
+      var receivedNow = parseFloat(document.getElementById("payReceivedNow").value) || 0;
+      var fileInput = document.getElementById("payAudio");
+
+      var btn = document.getElementById("savePayBtn");
+      btn.disabled = true;
+      btn.innerText = "Saving...";
+
+      var sendPay = function(audioBase64, fileName) {
+        var payload = {
+          followupId: document.getElementById("payEditId").value.trim(),
+          dealerName: dealerName,
+          phone: document.getElementById("payPhone").value.trim(),
+          area: document.getElementById("payArea").value.trim(),
+          withBill: wb,
+          withoutBill: wob,
+          totalDue: wb + wob,
+          status: status,
+          promiseDate: document.getElementById("payPromiseDate").value,
+          receivedNow: receivedNow,
+          payMode: document.getElementById("payMode").value,
+          notes: document.getElementById("payNotes").value.trim(),
+          audioBase64: audioBase64,
+          fileName: fileName,
+          staffName: currentStaffName || "Agent"
+        };
+
+        google.script.run
+          .withSuccessHandler(function(res) {
+            btn.disabled = false;
+            btn.innerText = "💾 Save Follow-up";
+            if (res && res.success) {
+              bootstrap.Modal.getInstance(document.getElementById("paymentFollowupModal")).hide();
+              if (status === "Full Paid / Collected" && typeof confetti !== 'undefined') {
+                confetti({ particleCount: 150, spread: 70, origin: { y: 0.6 } });
+              }
+              alert("✅ " + res.msg);
+              loadPaymentFollowups();
+            } else {
+              alert("❌ " + (res ? res.msg : "Error saving Payment Follow-up"));
+            }
+          })
+          .withFailureHandler(function(err) {
+            btn.disabled = false;
+            btn.innerText = "💾 Save Follow-up";
+            alert("Error: " + err.toString());
+          })
+          .savePaymentFollowup(payload);
+      };
+
+      if (fileInput && fileInput.files && fileInput.files[0]) {
+        var reader = new FileReader();
+        reader.onloadend = function(e) {
+          sendPay(e.target.result, fileInput.files[0].name);
+        };
+        reader.readAsDataURL(fileInput.files[0]);
+      } else {
+        sendPay(null, null);
+      }
+    }
+
+  </script>
 
   <!-- ============================================== -->
   <!-- MODAL: ADD SALES ENQUIRY                       -->
@@ -3219,6 +3643,111 @@
             <div class="d-flex gap-2">
               <button type="button" class="btn btn-light flex-fill fw-bold" data-bs-dismiss="modal">Cancel</button>
               <button type="submit" id="saveCrmStep9Btn" class="btn btn-primary flex-fill fw-bold">✅ Submit & Complete Step 9</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ============================================== -->
+  <!-- MODAL: ADD / UPDATE PAYMENT FOLLOW-UP          -->
+  <!-- ============================================== -->
+  <div class="modal fade" id="paymentFollowupModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content shadow-lg border-0" style="border-radius: 16px;">
+        <div class="modal-header bg-warning text-dark" style="border-top-left-radius: 16px; border-top-right-radius: 16px;">
+          <div>
+            <h5 class="modal-title fw-bold m-0" id="payModalTitle">💰 Payment Follow-up</h5>
+            <small class="text-dark" id="payModalSubtitle">Track Outstanding, Promise Date & Collection</small>
+          </div>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body p-3">
+          <form id="paymentFollowupForm" onsubmit="event.preventDefault(); submitPaymentFollowup();">
+            <input type="hidden" id="payEditId">
+
+            <div class="mb-2">
+              <label class="form-label fw-bold small text-secondary">Dealer Name *</label>
+              <input type="text" id="payDealer" class="form-control" list="dealersDatalist" placeholder="Type or select dealer" required onchange="handlePayDealerSelect(this.value)">
+            </div>
+
+            <div class="row g-2 mb-2">
+              <div class="col-7">
+                <label class="form-label fw-bold small text-secondary">Phone Number</label>
+                <input type="tel" id="payPhone" class="form-control" placeholder="10-digit phone">
+              </div>
+              <div class="col-5">
+                <label class="form-label fw-bold small text-secondary">Area / City</label>
+                <input type="text" id="payArea" class="form-control" placeholder="e.g. Pune">
+              </div>
+            </div>
+
+            <div class="row g-2 mb-2">
+              <div class="col-6">
+                <label class="form-label fw-bold small text-secondary">With Bill Due (₹)</label>
+                <input type="number" id="payWithBill" class="form-control" placeholder="0" min="0" oninput="recalcPayTotal()">
+              </div>
+              <div class="col-6">
+                <label class="form-label fw-bold small text-secondary">Without Bill Due (₹)</label>
+                <input type="number" id="payWithoutBill" class="form-control" placeholder="0" min="0" oninput="recalcPayTotal()">
+              </div>
+            </div>
+
+            <div class="p-2 mb-2 rounded bg-light border d-flex justify-content-between align-items-center">
+              <span class="small fw-bold text-secondary">Total Due Amount:</span>
+              <span class="fw-bold text-danger fs-5" id="payTotalDueDisplay">₹0</span>
+            </div>
+
+            <div class="mb-2">
+              <label class="form-label fw-bold small text-secondary">Follow-up Status *</label>
+              <select id="payStatus" class="form-select fw-bold" onchange="onPayStatusChange(this.value)" required>
+                <option value="Pending">⏳ Pending</option>
+                <option value="Promise to Pay">📅 Promise to Pay (Dealer ne date di)</option>
+                <option value="Partial Paid">💵 Partial Paid (Kuch payment aaya)</option>
+                <option value="Full Paid / Collected">✅ Full Paid / Collected</option>
+                <option value="Dispute / Not Picking">⚠️ Dispute / Phone Not Picking</option>
+              </select>
+            </div>
+
+            <div id="payPromiseBlock" class="mb-2 p-2 bg-light rounded border border-warning">
+              <label class="form-label fw-bold small text-warning mb-1">📅 Promise / Next Follow-up Date</label>
+              <input type="date" id="payPromiseDate" class="form-control">
+            </div>
+
+            <div id="payReceivedBlock" class="mb-2 p-2 bg-light rounded border border-success" style="display:none;">
+              <div class="row g-2">
+                <div class="col-6">
+                  <label class="form-label fw-bold small text-success mb-1">Amount Received Now (₹)</label>
+                  <input type="number" id="payReceivedNow" class="form-control fw-bold" placeholder="e.g. 5000" min="0">
+                </div>
+                <div class="col-6">
+                  <label class="form-label fw-bold small text-secondary mb-1">Payment Mode</label>
+                  <select id="payMode" class="form-select">
+                    <option value="Cash">Cash</option>
+                    <option value="UPI / Online">UPI / Online</option>
+                    <option value="Cheque">Cheque</option>
+                    <option value="Bank Transfer">Bank Transfer</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="mb-2 p-2 bg-light rounded border">
+              <label class="form-label fw-bold small text-primary mb-1">🎙️ Call Recording Upload (Optional)</label>
+              <input type="file" id="payAudio" class="form-control form-control-sm" accept="audio/*">
+              <small id="payExistingAudio" class="text-muted d-block mt-1" style="display:none;"></small>
+            </div>
+
+            <div class="mb-3">
+              <label class="form-label fw-bold small text-secondary">Notes / Remarks</label>
+              <textarea id="payNotes" class="form-control" rows="2" placeholder="e.g. Dealer ne Friday ko NEFT karne bola hai..."></textarea>
+            </div>
+
+            <div class="d-flex gap-2">
+              <button type="button" class="btn btn-light flex-fill fw-bold" data-bs-dismiss="modal">Cancel</button>
+              <button type="submit" id="savePayBtn" class="btn btn-warning flex-fill fw-bold text-dark">💾 Save Follow-up</button>
             </div>
           </form>
         </div>
