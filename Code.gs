@@ -1442,7 +1442,6 @@ function sendDaily9PmCeoOrderReport() {
   const pendingOrders = allOrders.filter(o => o && !o.isFullyCompleted && Number(o.completedStages || 0) < 9);
   const totalPendingValue = pendingOrders.reduce((sum, o) => sum + Number(o.totalValue || 0), 0);
 
-  // Group pending orders by current active step (0..8 => Step 1..9)
   const stageBuckets = [];
   for (let i = 0; i < 9; i++) stageBuckets.push([]);
   pendingOrders.forEach(o => {
@@ -1450,72 +1449,92 @@ function sendDaily9PmCeoOrderReport() {
     stageBuckets[stg].push(o);
   });
 
+  // 1. Step-Wise Summary Table (All 9 steps)
+  let summaryRows = "";
+  for (let i = 0; i < 9; i++) {
+    const list = stageBuckets[i];
+    const bucketVal = list.reduce((s, o) => s + Number(o.totalValue || 0), 0);
+    summaryRows += `<tr><td><b>${STAGE_NAMES[i]}</b></td><td align="center">${list.length}</td><td align="right">₹${bucketVal.toLocaleString("en-IN")}</td></tr>`;
+  }
+
+  // 2. Today's Orders List
+  let todayRows = todayOrders.slice(0, 40).map(o => {
+    const stg = Number(o.completedStages || 0);
+    const stgLabel = stg >= 9 ? "✔ Complete (9/9)" : STAGE_NAMES[Math.min(8, stg)];
+    return `<tr><td>${o.orderId || ""}</td><td>${o.shopName || "Dealer"}</td><td align="right">₹${Number(o.totalValue || 0).toLocaleString("en-IN")}</td><td>${stgLabel}</td></tr>`;
+  }).join("");
+
+  // 3. Top 10 Pending per Step (keeps HTML well under 50 KB GAS limit!)
   let stageSectionsHtml = "";
   for (let i = 0; i < 9; i++) {
     const list = stageBuckets[i];
     if (list.length === 0) continue;
     const bucketVal = list.reduce((s, o) => s + Number(o.totalValue || 0), 0);
-
-    const rowsHtml = list.map(o => {
-      const dtLabel = o.date ? String(o.date).slice(0, 16) : "";
-      return `
-        <tr>
-          <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-family:monospace;font-size:12px;font-weight:bold;color:#1d4ed8;">${o.orderId || ""}</td>
-          <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:bold;color:#0f172a;">${o.shopName || "Dealer"}</td>
-          <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:bold;color:#047857;text-align:right;">₹${Number(o.totalValue || 0).toLocaleString("en-IN")}</td>
-          <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-size:11px;color:#475569;">${o.paymentMode || "N/A"}</td>
-          <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-size:11px;color:#64748b;">${dtLabel}</td>
-        </tr>`;
+    const shown = list.slice(0, 10);
+    const rowsHtml = shown.map(o => {
+      const dtLabel = o.date ? String(o.date).slice(0, 10) : "";
+      return `<tr><td>${o.orderId || ""}</td><td>${o.shopName || "Dealer"}</td><td align="right">₹${Number(o.totalValue || 0).toLocaleString("en-IN")}</td><td>${dtLabel}</td></tr>`;
     }).join("");
+    const extraNote = list.length > 10 ? `<tr><td colspan="4" style="color:#64748b;font-style:italic;">+ ${list.length - 10} aur pending orders attached CSV file me hain.</td></tr>` : "";
 
     stageSectionsHtml += `
-      <div style="margin-top:18px;border:1px solid #cbd5e1;border-radius:10px;overflow:hidden;">
-        <div style="background:#f8fafc;padding:10px 14px;border-bottom:1px solid #cbd5e1;display:flex;justify-content:space-between;">
-          <strong style="color:#0f172a;font-size:13px;">${STAGE_NAMES[i]} — ${list.length} Orders Pending (₹${bucketVal.toLocaleString("en-IN")})</strong>
-        </div>
-        <table style="width:100%;border-collapse:collapse;background:#ffffff;">
-          <thead>
-            <tr style="background:#f1f5f9;text-align:left;font-size:11px;color:#475569;">
-              <th style="padding:7px 10px;">Order ID</th>
-              <th style="padding:7px 10px;">Dealer / Shop</th>
-              <th style="padding:7px 10px;text-align:right;">Amount</th>
-              <th style="padding:7px 10px;">Mode</th>
-              <th style="padding:7px 10px;">Date</th>
-            </tr>
-          </thead>
-          <tbody>${rowsHtml}</tbody>
-        </table>
-      </div>`;
+      <h4 style="margin:14px 0 6px;color:#0f172a;">${STAGE_NAMES[i]} — ${list.length} Pending (₹${bucketVal.toLocaleString("en-IN")})</h4>
+      <table border="1" cellpadding="6" cellspacing="0" style="width:100%;border-collapse:collapse;border-color:#cbd5e1;font-size:12px;">
+        <tr style="background:#f1f5f9;"><th>Order ID</th><th>Dealer</th><th>Amount</th><th>Date</th></tr>
+        ${rowsHtml}${extraNote}
+      </table>`;
   }
 
+  // 4. Full CSV Attachment of ALL Pending Orders
+  let csvLines = ["Step,OrderID,ShopName,Amount,PaymentMode,Date,Phone"];
+  for (let i = 0; i < 9; i++) {
+    stageBuckets[i].forEach(o => {
+      const shopClean = String(o.shopName || "").replace(/"/g, '""');
+      csvLines.push(`"${STAGE_NAMES[i]}","${o.orderId || ""}","${shopClean}",${Number(o.totalValue || 0)},"${o.paymentMode || ""}","${String(o.date || "").slice(0, 16)}","${o.phone || ""}"`);
+    });
+  }
+  const csvBlob = Utilities.newBlob("\uFEFF" + csvLines.join("\n"), "text/csv", "Pending_Orders_" + todayIso + ".csv");
+
   const htmlBody = `
-    <div style="font-family:Arial,sans-serif;max-width:760px;margin:0 auto;color:#0f172a;">
-      <div style="background:#0f172a;color:#ffffff;padding:18px 22px;border-radius:12px 12px 0 0;">
-        <h2 style="margin:0;font-size:18px;">📊 Yash Marketing — Daily 9:00 PM Order Report</h2>
-        <p style="margin:4px 0 0 0;font-size:12px;color:#cbd5e1;">Date: ${todayStr} (Generated automatically at 9:00 PM IST)</p>
+    <div style="font-family:Arial,sans-serif;max-width:740px;margin:0 auto;color:#0f172a;">
+      <div style="background:#0f172a;color:#fff;padding:16px 20px;border-radius:10px 10px 0 0;">
+        <h2 style="margin:0;font-size:17px;">📊 Yash Marketing — Daily 9 PM Order Report (${todayStr})</h2>
       </div>
-      <div style="border:1px solid #e2e8f0;border-top:none;padding:18px 22px;border-radius:0 0 12px 12px;background:#ffffff;">
-        <table style="width:100%;border-collapse:separate;border-spacing:8px;margin-bottom:14px;">
+      <div style="border:1px solid #e2e8f0;padding:16px 20px;border-radius:0 0 10px 10px;background:#fff;">
+        <table style="width:100%;border-collapse:separate;border-spacing:8px;margin-bottom:12px;">
           <tr>
-            <td style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:12px;text-align:center;">
+            <td style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:10px;text-align:center;">
               <div style="font-size:11px;font-weight:bold;color:#1e40af;">AAJ AAYE ORDERS</div>
-              <div style="font-size:22px;font-weight:900;color:#1d4ed8;">${todayOrders.length}</div>
-              <div style="font-size:11px;color:#1e3a8a;">₹${todayValue.toLocaleString("en-IN")}</div>
+              <div style="font-size:20px;font-weight:bold;color:#1d4ed8;">${todayOrders.length}</div>
+              <div style="font-size:11px;">₹${todayValue.toLocaleString("en-IN")}</div>
             </td>
-            <td style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:12px;text-align:center;">
-              <div style="font-size:11px;font-weight:bold;color:#065f46;">AAJ COMPLETE (9/9)</div>
-              <div style="font-size:22px;font-weight:900;color:#047857;">${todayCompleted}</div>
-              <div style="font-size:11px;color:#065f46;">Today Closed</div>
+            <td style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;padding:10px;text-align:center;">
+              <div style="font-size:11px;font-weight:bold;color:#065f46;">AAJ COMPLETE</div>
+              <div style="font-size:20px;font-weight:bold;color:#047857;">${todayCompleted}</div>
+              <div style="font-size:11px;">9/9 Done</div>
             </td>
-            <td style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:12px;text-align:center;">
+            <td style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:10px;text-align:center;">
               <div style="font-size:11px;font-weight:bold;color:#991b1b;">TOTAL PENDING</div>
-              <div style="font-size:22px;font-weight:900;color:#dc2626;">${pendingOrders.length}</div>
-              <div style="font-size:11px;color:#991b1b;">₹${totalPendingValue.toLocaleString("en-IN")}</div>
+              <div style="font-size:20px;font-weight:bold;color:#dc2626;">${pendingOrders.length}</div>
+              <div style="font-size:11px;">₹${totalPendingValue.toLocaleString("en-IN")}</div>
             </td>
           </tr>
         </table>
-        <h3 style="margin:12px 0 6px 0;font-size:14px;color:#0f172a;">📌 Step-Wise Pending Orders Breakdown:</h3>
-        ${stageSectionsHtml || '<p style="color:#047857;font-weight:bold;">🎉 Sabhi orders complete hain! Koi order pending nahi hai.</p>'}
+
+        <h3 style="margin:12px 0 6px;font-size:14px;">📌 Step-Wise Summary (All Pending Orders)</h3>
+        <table border="1" cellpadding="6" cellspacing="0" style="width:100%;border-collapse:collapse;border-color:#cbd5e1;font-size:12px;margin-bottom:16px;">
+          <tr style="background:#f8fafc;"><th>Step</th><th>Pending Count</th><th>Pending Value</th></tr>
+          ${summaryRows}
+        </table>
+
+        <h3 style="margin:12px 0 6px;font-size:14px;">🆕 Aaj Aaye Orders (${todayOrders.length})</h3>
+        <table border="1" cellpadding="6" cellspacing="0" style="width:100%;border-collapse:collapse;border-color:#cbd5e1;font-size:12px;margin-bottom:16px;">
+          <tr style="background:#f8fafc;"><th>Order ID</th><th>Dealer</th><th>Amount</th><th>Current Step</th></tr>
+          ${todayRows || '<tr><td colspan="4" align="center">Aaj koi naya order nahi aaya.</td></tr>'}
+        </table>
+
+        <h3 style="margin:12px 0 6px;font-size:14px;">⏳ Step-Wise Pending Orders (Top 10 per Step — Full List Attached CSV me hai)</h3>
+        ${stageSectionsHtml || '<p style="color:#047857;font-weight:bold;">🎉 Sabhi orders complete hain!</p>'}
       </div>
     </div>`;
 
@@ -1523,9 +1542,10 @@ function sendDaily9PmCeoOrderReport() {
   MailApp.sendEmail({
     to: CEO_EMAIL,
     subject: subject,
-    htmlBody: htmlBody
+    htmlBody: htmlBody,
+    attachments: [csvBlob]
   });
-  return { success: true, to: CEO_EMAIL, todayCount: todayOrders.length, pendingCount: pendingOrders.length };
+  return { success: true, to: CEO_EMAIL, todayCount: todayOrders.length, pendingCount: pendingOrders.length, bodySizeBytes: htmlBody.length };
 }
 
 function setupDaily9PmCeoEmailTrigger() {
@@ -1539,7 +1559,7 @@ function setupDaily9PmCeoEmailTrigger() {
   ScriptApp.newTrigger("sendDaily9PmCeoOrderReport")
     .timeBased()
     .everyDays(1)
-    .atHour(21) // 9:00 PM - 10:00 PM IST
+    .atHour(21)
     .inTimezone("Asia/Kolkata")
     .create();
 
