@@ -1392,11 +1392,11 @@ function markCodPaymentEntry(payload) {
 
 
 // ==============================================================================
-// DAILY 9:00 PM CEO ORDER PIPELINE EMAIL REPORT (yashmarketing007@gmail.com)
+// DAILY 9:00 PM CEO ORDER PIPELINE EMAIL REPORT (yashmbarlota007@gmail.com)
 // ==============================================================================
 
 function sendDaily9PmCeoOrderReport() {
-  const CEO_EMAIL = "yashmarketing007@gmail.com";
+  const CEO_EMAIL = "yashmbarlota007@gmail.com";
   const ORDERS_API_URL = "https://script.google.com/macros/s/AKfycbyXHJaFTSkjwu6C8ze4czs2Q42NQsgzjW814j8OLA7ztMXTW-nqmh2gkpjebmdSW4YJjA/exec";
   const STAGE_NAMES = [
     "1. Balance Check",
@@ -1563,5 +1563,5 @@ function setupDaily9PmCeoEmailTrigger() {
     .inTimezone("Asia/Kolkata")
     .create();
 
-  return "Trigger created! Daily 9 PM report will be emailed to yashmarketing007@gmail.com.";
+  return "Trigger created! Daily 9 PM report will be emailed to yashmbarlota007@gmail.com.";
 }
