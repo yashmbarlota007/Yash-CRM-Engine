@@ -1392,318 +1392,156 @@ function markCodPaymentEntry(payload) {
 
 
 // ==============================================================================
-// PAYMENT FOLLOW-UP ENGINE (OUTSTANDING AUTO-SYNC + MANUAL TRACKING)
+// DAILY 9:00 PM CEO ORDER PIPELINE EMAIL REPORT (yashmarketing001@gmail.com)
 // ==============================================================================
 
-/**
- * HELPER: GET OR CREATE "Payment Followups" SHEET
- */
-function getPaymentFollowupsSheet_() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  let sheet = ss.getSheetByName("Payment Followups");
-  if (!sheet) {
-    sheet = ss.insertSheet("Payment Followups");
-    sheet.appendRow([
-      "Followup ID",         // Col 1: A
-      "Created At",          // Col 2: B
-      "Dealer Name",         // Col 3: C
-      "Phone",               // Col 4: D
-      "Area",                // Col 5: E
-      "With Bill Due",       // Col 6: F
-      "Without Bill Due",    // Col 7: G
-      "Total Due",           // Col 8: H
-      "Received Amount",     // Col 9: I
-      "Remaining Due",       // Col 10: J
-      "Status",              // Col 11: K (Pending, Promise to Pay, Partial Paid, Full Paid / Collected, Dispute / Not Picking)
-      "Promise Date",        // Col 12: L
-      "Payment Mode",        // Col 13: M
-      "Call Recording",      // Col 14: N
-      "Notes / Remarks",     // Col 15: O
-      "Assigned Agent",      // Col 16: P
-      "Last Updated At"      // Col 17: Q
-    ]);
-    sheet.getRange(1, 1, 1, 17).setFontWeight("bold").setBackground("#fff3cd");
-    sheet.setFrozenRows(1);
+function sendDaily9PmCeoOrderReport() {
+  const CEO_EMAIL = "yashmarketing001@gmail.com";
+  const ORDERS_API_URL = "https://script.google.com/macros/s/AKfycbyXHJaFTSkjwu6C8ze4czs2Q42NQsgzjW814j8OLA7ztMXTW-nqmh2gkpjebmdSW4YJjA/exec";
+  const STAGE_NAMES = [
+    "1. Balance Check",
+    "2. WhatsApp 1 (Confirmation)",
+    "3. Processed (Stock)",
+    "4. Invoiced",
+    "5. Dispatched",
+    "6. Logistics Allocation",
+    "7. Delivery Comms (Call/WA)",
+    "8. Delivered",
+    "9. Final Call (Rating)"
+  ];
+
+  const resp = UrlFetchApp.fetch(ORDERS_API_URL, {
+    method: "post",
+    contentType: "text/plain;charset=utf-8",
+    payload: JSON.stringify({ action: "getOrders", staffName: "CEO_AUTO_REPORT" }),
+    muteHttpExceptions: true
+  });
+
+  const json = JSON.parse(resp.getContentText() || "{}");
+  const allOrders = (json && Array.isArray(json.data)) ? json.data : [];
+
+  const tz = "Asia/Kolkata";
+  const todayStr = Utilities.formatDate(new Date(), tz, "dd/MM/yyyy");
+  const todayIso = Utilities.formatDate(new Date(), tz, "yyyy-MM-dd");
+
+  function isOrderToday(dateVal) {
+    if (!dateVal) return false;
+    const s = String(dateVal).trim();
+    if (s.indexOf(todayStr) !== -1 || s.indexOf(todayIso) !== -1) return true;
+    const d = new Date(s);
+    if (!isNaN(d.getTime())) {
+      return Utilities.formatDate(d, tz, "yyyy-MM-dd") === todayIso;
+    }
+    return false;
   }
-  return sheet;
+
+  const todayOrders = allOrders.filter(o => o && isOrderToday(o.date));
+  const todayValue = todayOrders.reduce((sum, o) => sum + Number(o.totalValue || 0), 0);
+  const todayCompleted = todayOrders.filter(o => o.isFullyCompleted || Number(o.completedStages || 0) >= 9).length;
+
+  const pendingOrders = allOrders.filter(o => o && !o.isFullyCompleted && Number(o.completedStages || 0) < 9);
+  const totalPendingValue = pendingOrders.reduce((sum, o) => sum + Number(o.totalValue || 0), 0);
+
+  // Group pending orders by current active step (0..8 => Step 1..9)
+  const stageBuckets = [];
+  for (let i = 0; i < 9; i++) stageBuckets.push([]);
+  pendingOrders.forEach(o => {
+    const stg = Math.max(0, Math.min(8, Number(o.completedStages || 0)));
+    stageBuckets[stg].push(o);
+  });
+
+  let stageSectionsHtml = "";
+  for (let i = 0; i < 9; i++) {
+    const list = stageBuckets[i];
+    if (list.length === 0) continue;
+    const bucketVal = list.reduce((s, o) => s + Number(o.totalValue || 0), 0);
+
+    const rowsHtml = list.map(o => {
+      const dtLabel = o.date ? String(o.date).slice(0, 16) : "";
+      return `
+        <tr>
+          <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-family:monospace;font-size:12px;font-weight:bold;color:#1d4ed8;">${o.orderId || ""}</td>
+          <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:bold;color:#0f172a;">${o.shopName || "Dealer"}</td>
+          <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:bold;color:#047857;text-align:right;">₹${Number(o.totalValue || 0).toLocaleString("en-IN")}</td>
+          <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-size:11px;color:#475569;">${o.paymentMode || "N/A"}</td>
+          <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-size:11px;color:#64748b;">${dtLabel}</td>
+        </tr>`;
+    }).join("");
+
+    stageSectionsHtml += `
+      <div style="margin-top:18px;border:1px solid #cbd5e1;border-radius:10px;overflow:hidden;">
+        <div style="background:#f8fafc;padding:10px 14px;border-bottom:1px solid #cbd5e1;display:flex;justify-content:space-between;">
+          <strong style="color:#0f172a;font-size:13px;">${STAGE_NAMES[i]} — ${list.length} Orders Pending (₹${bucketVal.toLocaleString("en-IN")})</strong>
+        </div>
+        <table style="width:100%;border-collapse:collapse;background:#ffffff;">
+          <thead>
+            <tr style="background:#f1f5f9;text-align:left;font-size:11px;color:#475569;">
+              <th style="padding:7px 10px;">Order ID</th>
+              <th style="padding:7px 10px;">Dealer / Shop</th>
+              <th style="padding:7px 10px;text-align:right;">Amount</th>
+              <th style="padding:7px 10px;">Mode</th>
+              <th style="padding:7px 10px;">Date</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>`;
+  }
+
+  const htmlBody = `
+    <div style="font-family:Arial,sans-serif;max-width:760px;margin:0 auto;color:#0f172a;">
+      <div style="background:#0f172a;color:#ffffff;padding:18px 22px;border-radius:12px 12px 0 0;">
+        <h2 style="margin:0;font-size:18px;">📊 Yash Marketing — Daily 9:00 PM Order Report</h2>
+        <p style="margin:4px 0 0 0;font-size:12px;color:#cbd5e1;">Date: ${todayStr} (Generated automatically at 9:00 PM IST)</p>
+      </div>
+      <div style="border:1px solid #e2e8f0;border-top:none;padding:18px 22px;border-radius:0 0 12px 12px;background:#ffffff;">
+        <table style="width:100%;border-collapse:separate;border-spacing:8px;margin-bottom:14px;">
+          <tr>
+            <td style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:12px;text-align:center;">
+              <div style="font-size:11px;font-weight:bold;color:#1e40af;">AAJ AAYE ORDERS</div>
+              <div style="font-size:22px;font-weight:900;color:#1d4ed8;">${todayOrders.length}</div>
+              <div style="font-size:11px;color:#1e3a8a;">₹${todayValue.toLocaleString("en-IN")}</div>
+            </td>
+            <td style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:12px;text-align:center;">
+              <div style="font-size:11px;font-weight:bold;color:#065f46;">AAJ COMPLETE (9/9)</div>
+              <div style="font-size:22px;font-weight:900;color:#047857;">${todayCompleted}</div>
+              <div style="font-size:11px;color:#065f46;">Today Closed</div>
+            </td>
+            <td style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:12px;text-align:center;">
+              <div style="font-size:11px;font-weight:bold;color:#991b1b;">TOTAL PENDING</div>
+              <div style="font-size:22px;font-weight:900;color:#dc2626;">${pendingOrders.length}</div>
+              <div style="font-size:11px;color:#991b1b;">₹${totalPendingValue.toLocaleString("en-IN")}</div>
+            </td>
+          </tr>
+        </table>
+        <h3 style="margin:12px 0 6px 0;font-size:14px;color:#0f172a;">📌 Step-Wise Pending Orders Breakdown:</h3>
+        ${stageSectionsHtml || '<p style="color:#047857;font-weight:bold;">🎉 Sabhi orders complete hain! Koi order pending nahi hai.</p>'}
+      </div>
+    </div>`;
+
+  const subject = `📊 Yash Marketing 9 PM Report (${todayStr}): ${todayOrders.length} Aaye | ${pendingOrders.length} Pending`;
+  MailApp.sendEmail({
+    to: CEO_EMAIL,
+    subject: subject,
+    htmlBody: htmlBody
+  });
+  return { success: true, to: CEO_EMAIL, todayCount: todayOrders.length, pendingCount: pendingOrders.length };
 }
 
-/**
- * GET PAYMENT FOLLOWUPS
- * Merges "Payment Followups" tracking rows with live "Outstanding" sheet dues
- * and enriches dealer phone/area from "Dealer Database".
- */
-function getPaymentFollowups(staffName, role) {
-  try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const outSheet = ss.getSheetByName("Outstanding");
-    const dbSheet = ss.getSheetByName("Dealer Database");
-    const pfSheet = getPaymentFollowupsSheet_();
-
-    // 1. Build dealer phone/area map from Dealer Database
-    let dealerContactMap = {};
-    if (dbSheet) {
-      const dbData = dbSheet.getDataRange().getValues();
-      for (let i = 1; i < dbData.length; i++) {
-        let dPhone = dbData[i][0] ? dbData[i][0].toString().trim() : "";
-        let dName = dbData[i][1] ? dbData[i][1].toString().trim() : "";
-        let dArea = dbData[i][2] ? dbData[i][2].toString().trim() : "";
-        if (dName) {
-          let key = dName.toLowerCase();
-          if (!dealerContactMap[key]) {
-            dealerContactMap[key] = { phone: dPhone, area: dArea, rawName: dName };
-          }
-        }
-      }
+function setupDaily9PmCeoEmailTrigger() {
+  const triggers = ScriptApp.getProjectTriggers();
+  triggers.forEach(t => {
+    if (t.getHandlerFunction() === "sendDaily9PmCeoOrderReport") {
+      ScriptApp.deleteTrigger(t);
     }
+  });
 
-    // 2. Build live Outstanding map (same structure as getBeatPlan)
-    let outstandingMap = {};
-    if (outSheet) {
-      const outData = outSheet.getDataRange().getValues();
-      for (let i = 1; i < outData.length; i++) {
-        let nameWB = outData[i][0] ? outData[i][0].toString().trim() : "";
-        let amtWB = parseFloat(outData[i][1]) || 0;
-        let nameWOB = outData[i][3] ? outData[i][3].toString().trim() : "";
-        let amtWOB = parseFloat(outData[i][4]) || 0;
+  ScriptApp.newTrigger("sendDaily9PmCeoOrderReport")
+    .timeBased()
+    .everyDays(1)
+    .atHour(21) // 9:00 PM - 10:00 PM IST
+    .inTimezone("Asia/Kolkata")
+    .create();
 
-        if (nameWB) {
-          let k = nameWB.toLowerCase();
-          if (!outstandingMap[k]) outstandingMap[k] = { rawName: nameWB, withBill: 0, withoutBill: 0 };
-          outstandingMap[k].withBill += amtWB;
-        }
-        if (nameWOB) {
-          let k = nameWOB.toLowerCase();
-          if (!outstandingMap[k]) outstandingMap[k] = { rawName: nameWOB, withBill: 0, withoutBill: 0 };
-          outstandingMap[k].withoutBill += amtWOB;
-        }
-      }
-    }
-
-    // 3. Read existing Payment Followups rows
-    const pfData = pfSheet.getDataRange().getValues();
-    let list = [];
-    let trackedDealers = {};
-    let counts = {
-      total: 0,
-      pending: 0,
-      promised: 0,
-      partial: 0,
-      collected: 0,
-      dispute: 0,
-      totalDueAmt: 0,
-      totalCollectedAmt: 0
-    };
-
-    for (let i = 1; i < pfData.length; i++) {
-      let row = pfData[i];
-      let fId = row[0];
-      if (!fId) continue;
-
-      let dName = (row[2] || "").toString().trim();
-      let dKey = dName.toLowerCase();
-      trackedDealers[dKey] = true;
-
-      let contact = dealerContactMap[dKey] || {};
-      let phone = (row[3] || contact.phone || "").toString().trim();
-      let area = (row[4] || contact.area || "").toString().trim();
-      let withBill = parseFloat(row[5]) || 0;
-      let withoutBill = parseFloat(row[6]) || 0;
-      let totalDue = parseFloat(row[7]) || (withBill + withoutBill);
-      let receivedAmt = parseFloat(row[8]) || 0;
-      let remainingDue = row[9] !== "" && row[9] !== null ? (parseFloat(row[9]) || 0) : Math.max(0, totalDue - receivedAmt);
-      let status = (row[10] || "Pending").toString().trim();
-      let promiseDate = row[11] ? (row[11] instanceof Date ? row[11].toLocaleDateString('en-IN') : String(row[11])) : "";
-      let payMode = (row[12] || "").toString().trim();
-      let audioUrl = (row[13] || "").toString().trim();
-      let notes = (row[14] || "").toString().trim();
-      let agent = (row[15] || "").toString().trim();
-      let lastUpdated = row[16] ? new Date(row[16]).toLocaleString('en-IN') : "";
-
-      counts.total++;
-      counts.totalDueAmt += remainingDue;
-      counts.totalCollectedAmt += receivedAmt;
-      if (status === "Pending") counts.pending++;
-      else if (status === "Promise to Pay") counts.promised++;
-      else if (status === "Partial Paid") counts.partial++;
-      else if (status === "Full Paid / Collected") counts.collected++;
-      else if (status === "Dispute / Not Picking") counts.dispute++;
-
-      list.unshift({
-        followupId: fId,
-        source: "tracked",
-        dealerName: dName,
-        phone: phone,
-        area: area,
-        withBill: withBill,
-        withoutBill: withoutBill,
-        totalDue: totalDue,
-        receivedAmt: receivedAmt,
-        remainingDue: remainingDue,
-        status: status,
-        promiseDate: promiseDate,
-        payMode: payMode,
-        audioUrl: audioUrl,
-        notes: notes,
-        assignedAgent: agent,
-        lastUpdated: lastUpdated
-      });
-    }
-
-    // 4. Append untracked Outstanding dealers (with > 0 due), sorted highest due first
-    let autoList = [];
-    for (let k in outstandingMap) {
-      if (trackedDealers[k]) continue;
-      let entry = outstandingMap[k];
-      let tot = (entry.withBill || 0) + (entry.withoutBill || 0);
-      if (tot <= 0) continue;
-
-      let contact = dealerContactMap[k] || {};
-      counts.total++;
-      counts.pending++;
-      counts.totalDueAmt += tot;
-
-      autoList.push({
-        followupId: "",
-        source: "outstanding",
-        dealerName: entry.rawName,
-        phone: contact.phone || "",
-        area: contact.area || "",
-        withBill: entry.withBill || 0,
-        withoutBill: entry.withoutBill || 0,
-        totalDue: tot,
-        receivedAmt: 0,
-        remainingDue: tot,
-        status: "Pending",
-        promiseDate: "",
-        payMode: "",
-        audioUrl: "",
-        notes: "Auto-synced from Outstanding sheet",
-        assignedAgent: "",
-        lastUpdated: ""
-      });
-    }
-
-    autoList.sort(function(a, b) { return b.totalDue - a.totalDue; });
-
-    return {
-      success: true,
-      followups: list.concat(autoList),
-      counts: counts
-    };
-  } catch (err) {
-    Logger.log("getPaymentFollowups Error: " + err.toString());
-    return { success: false, followups: [], counts: {}, error: err.toString() };
-  }
-}
-
-/**
- * SAVE OR UPDATE PAYMENT FOLLOW-UP
- * Creates a new tracked row in "Payment Followups" or updates an existing one.
- * Uploads call recording to Google Drive if attached.
- */
-function savePaymentFollowup(payload) {
-  try {
-    const sheet = getPaymentFollowupsSheet_();
-    const data = sheet.getDataRange().getValues();
-    const timestamp = new Date();
-
-    const fId = (payload.followupId || "").toString().trim();
-    const dealerName = (payload.dealerName || "").toString().trim();
-    const phone = (payload.phone || "").toString().trim();
-    const area = (payload.area || "").toString().trim();
-    const withBill = parseFloat(payload.withBill) || 0;
-    const withoutBill = parseFloat(payload.withoutBill) || 0;
-    const totalDue = parseFloat(payload.totalDue) || (withBill + withoutBill);
-    const receivedNow = parseFloat(payload.receivedNow) || 0;
-    const status = (payload.status || "Pending").toString().trim();
-    const promiseDate = (payload.promiseDate || "").toString().trim();
-    const payMode = (payload.payMode || "").toString().trim();
-    const notesUpdate = (payload.notes || "").toString().trim();
-    const staffName = (payload.staffName || "Agent").toString().trim();
-
-    let targetRow = -1;
-    let existingRow = null;
-    if (fId) {
-      for (let i = 1; i < data.length; i++) {
-        if (data[i][0] && data[i][0].toString().trim() === fId) {
-          targetRow = i + 1;
-          existingRow = data[i];
-          break;
-        }
-      }
-    }
-
-    let audioUrl = existingRow ? (existingRow[13] || "") : "";
-    if (payload.audioBase64) {
-      let uploaded = uploadCrmAudioToDrive_(payload.audioBase64, payload.fileName || ((fId || "PAY") + "_recording.mp3"));
-      if (uploaded) audioUrl = uploaded;
-    }
-
-    if (targetRow === -1) {
-      const newId = "PAY-" + Math.floor(10000 + Math.random() * 90000);
-      const remainingDue = status === "Full Paid / Collected" ? 0 : Math.max(0, totalDue - receivedNow);
-      const finalReceived = status === "Full Paid / Collected" && receivedNow === 0 ? totalDue : receivedNow;
-      const noteHistory = `[${timestamp.toLocaleString('en-IN')}] ${status} by ${staffName}${receivedNow > 0 ? ' (Recd: ₹' + receivedNow + ' via ' + (payMode || 'Cash') + ')' : ''}${promiseDate ? ' [Promise: ' + promiseDate + ']' : ''}${notesUpdate ? ': ' + notesUpdate : ''}`;
-
-      sheet.appendRow([
-        newId,
-        timestamp,
-        dealerName,
-        phone,
-        area,
-        withBill,
-        withoutBill,
-        totalDue,
-        finalReceived,
-        remainingDue,
-        status,
-        promiseDate,
-        payMode,
-        audioUrl,
-        noteHistory,
-        staffName,
-        timestamp
-      ]);
-
-      return {
-        success: true,
-        followupId: newId,
-        audioUrl: audioUrl,
-        msg: `Payment Follow-up ${newId} saved (${status})!`
-      };
-    } else {
-      const prevReceived = parseFloat(existingRow[8]) || 0;
-      const newTotalReceived = status === "Full Paid / Collected" && receivedNow === 0 && prevReceived === 0 ? totalDue : (prevReceived + receivedNow);
-      const remainingDue = status === "Full Paid / Collected" ? 0 : Math.max(0, totalDue - newTotalReceived);
-      const prevNotes = existingRow[14] || "";
-      const newEntry = `[${timestamp.toLocaleString('en-IN')}] ${status} by ${staffName}${receivedNow > 0 ? ' (Recd: ₹' + receivedNow + ' via ' + (payMode || 'Cash') + ')' : ''}${promiseDate ? ' [Promise: ' + promiseDate + ']' : ''}${notesUpdate ? ': ' + notesUpdate : ''}`;
-      const combinedNotes = prevNotes ? (prevNotes + "\n" + newEntry) : newEntry;
-
-      sheet.getRange(targetRow, 4).setValue(phone);
-      sheet.getRange(targetRow, 5).setValue(area);
-      sheet.getRange(targetRow, 6).setValue(withBill);
-      sheet.getRange(targetRow, 7).setValue(withoutBill);
-      sheet.getRange(targetRow, 8).setValue(totalDue);
-      sheet.getRange(targetRow, 9).setValue(newTotalReceived);
-      sheet.getRange(targetRow, 10).setValue(remainingDue);
-      sheet.getRange(targetRow, 11).setValue(status);
-      sheet.getRange(targetRow, 12).setValue(promiseDate);
-      if (payMode) sheet.getRange(targetRow, 13).setValue(payMode);
-      if (audioUrl) sheet.getRange(targetRow, 14).setValue(audioUrl);
-      sheet.getRange(targetRow, 15).setValue(combinedNotes);
-      sheet.getRange(targetRow, 16).setValue(staffName);
-      sheet.getRange(targetRow, 17).setValue(timestamp);
-
-      return {
-        success: true,
-        followupId: fId,
-        audioUrl: audioUrl,
-        msg: `Payment Follow-up ${fId} updated to "${status}"!`
-      };
-    }
-  } catch (err) {
-    Logger.log("savePaymentFollowup Error: " + err.toString());
-    return { success: false, msg: "Error saving Payment Follow-up: " + err.toString() };
-  }
+  return "Trigger created! Daily 9 PM report will be emailed to yashmarketing001@gmail.com.";
 }
