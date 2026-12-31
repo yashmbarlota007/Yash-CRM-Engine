@@ -2814,8 +2814,12 @@
           ? '<span class="badge bg-primary">📞 FINAL CALL PENDING</span>'
           : (o.isNotSatisfied ? '<span class="badge bg-danger">😞 NOT SATISFIED</span>' : '<span class="badge bg-success">😊 SATISFIED (9/9 DONE)</span>');
 
+        var recUrlMatch = (o.stage9Cell || "").match(/https?:\/\/[^\s|]+/);
+        var recHtml = recUrlMatch
+          ? '<div class="mt-2 p-2 rounded bg-light border d-flex justify-content-between align-items-center"><span class="small fw-bold text-primary">🎙️ Call Recording Proof</span><a href="' + recUrlMatch[0] + '" target="_blank" class="btn btn-sm btn-outline-primary fw-bold py-0 px-2">▶ Play / Open</a></div>'
+          : '';
         var noteHtml = (o.isDone && o.stage9Cell)
-          ? '<div class="p-2 rounded bg-light border small mt-2 text-dark">' + o.stage9Cell.replace(/\|\|\s*TIME:\s*\d+/g, '').replace(/\|\|\s*STAFF:/g, ' • By:') + '</div>'
+          ? '<div class="p-2 rounded bg-light border small mt-2 text-dark">' + o.stage9Cell.replace(/https?:\/\/[^\s|]+/g, '').replace(/\|\|\s*TIME:\s*\d+/g, '').replace(/\|\|\s*STAFF:/g, ' • By:') + '</div>' + recHtml
           : '';
 
         return '<div class="card shadow-sm border-0 mb-2.5 p-3 bg-white" style="border-left: 4px solid ' + (!o.isDone ? "#0d6efd" : (o.isNotSatisfied ? "#dc3545" : "#198754")) + ' !important;">' +
@@ -2848,6 +2852,10 @@
       document.getElementById("crmStep9ShopTitle").innerText = order.shopName + " (" + order.orderId + ")";
       document.getElementById("crmStep9Comment").value = "";
       if (document.getElementById("crmStep9Audio")) document.getElementById("crmStep9Audio").value = "";
+      var prevAudio = document.getElementById("crmStep9AudioPreview");
+      if (prevAudio) { prevAudio.src = ""; prevAudio.style.display = "none"; }
+      var prevStatus = document.getElementById("crmStep9AudioStatus");
+      if (prevStatus) { prevStatus.innerText = ""; prevStatus.style.display = "none"; }
 
       var cleanPh = String(order.phone || "").replace(/\D/g, "");
       var dialPh = cleanPh.length === 10 ? "+91" + cleanPh : (cleanPh.length === 12 && cleanPh.indexOf("91") === 0 ? "+" + cleanPh : cleanPh);
@@ -2888,6 +2896,25 @@
       }
     }
 
+    function previewCrmStep9Audio(input) {
+      var prevAudio = document.getElementById("crmStep9AudioPreview");
+      var prevStatus = document.getElementById("crmStep9AudioStatus");
+      if (input && input.files && input.files[0]) {
+        var f = input.files[0];
+        if (prevStatus) {
+          prevStatus.innerText = "✅ Attached: " + f.name + " (" + Math.max(1, Math.round(f.size / 1024)) + " KB)";
+          prevStatus.style.display = "block";
+        }
+        if (prevAudio && typeof URL !== "undefined" && URL.createObjectURL) {
+          prevAudio.src = URL.createObjectURL(f);
+          prevAudio.style.display = "block";
+        }
+      } else {
+        if (prevStatus) { prevStatus.innerText = ""; prevStatus.style.display = "none"; }
+        if (prevAudio) { prevAudio.src = ""; prevAudio.style.display = "none"; }
+      }
+    }
+
     function submitCrmStep9Feedback(e) {
       if (e && e.preventDefault) e.preventDefault();
       var orderId = document.getElementById("crmStep9OrderId").value;
@@ -2907,6 +2934,11 @@
 
       var audioInput = document.getElementById("crmStep9Audio");
       var audioFile = (audioInput && audioInput.files && audioInput.files[0]) ? audioInput.files[0] : null;
+      if (!audioFile) {
+        if (btn) { btn.disabled = false; btn.innerText = "✅ Submit & Complete Step 9"; }
+        alert("Proof ke liye dealer ki Call Recording attach karna zaroori hai!");
+        return;
+      }
 
       function sendToOrdersBackend(filesArr) {
         var actionTxt = (selectedStep9Satisfaction === "Satisfied" ? "😊 Satisfied" : "😞 Not Satisfied") + (comment ? " | Comment: " + comment : "");
@@ -2945,7 +2977,8 @@
               var inst = bootstrap.Modal.getInstance(mEl);
               if (inst) inst.hide();
             }
-            alert("Step 9 CRM se complete ho gaya aur Order App me automatically update ho gaya!");
+            alert("✅ Step 9 Call Recording proof ke saath Order App me automatically complete ho gaya!");
+            setTimeout(function() { loadStep9Calls(true); }, 1200);
           } else {
             alert("Backend Error: " + (res ? res.message : "Failed"));
           }
@@ -3619,9 +3652,11 @@
               <label id="crmStep9CommentLabel" class="form-label fw-bold small">Dealer Comment / Problem (Optional)</label>
               <textarea id="crmStep9Comment" class="form-control form-control-sm" rows="3" placeholder="Koi problem hai ya dealer ka feedback hai toh yahan likhein..."></textarea>
             </div>
-            <div class="mb-3 p-2 bg-light rounded border">
-              <label class="form-label fw-bold small text-primary mb-1">🎤 Call Recording (Optional)</label>
-              <input type="file" id="crmStep9Audio" class="form-control form-control-sm" accept="audio/*">
+            <div class="mb-3 p-2 bg-light rounded border border-primary">
+              <label class="form-label fw-bold small text-primary mb-1">🎤 Call Recording Proof * (Dealer Call Recording)</label>
+              <input type="file" id="crmStep9Audio" class="form-control form-control-sm" accept="audio/*" onchange="previewCrmStep9Audio(this)" required>
+              <small id="crmStep9AudioStatus" class="text-success fw-bold d-block mt-1" style="display:none;"></small>
+              <audio id="crmStep9AudioPreview" controls style="display:none; width:100%; margin-top:8px; height:36px;"></audio>
             </div>
             <div class="d-flex gap-2">
               <button type="button" class="btn btn-light flex-fill fw-bold" data-bs-dismiss="modal">Cancel</button>
