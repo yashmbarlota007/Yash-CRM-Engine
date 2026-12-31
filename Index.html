@@ -2799,6 +2799,15 @@
       filterStep9Calls(currentStep9Filter, null);
     }
 
+    function formatStep9OrderDate(rawDate) {
+      if (!rawDate) return "";
+      var d = new Date(rawDate);
+      if (!isNaN(d.getTime())) {
+        return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+      }
+      return String(rawDate);
+    }
+
     function renderStep9CallCards(list) {
       var container = document.getElementById("step9CallsListContainer");
       if (!container) return;
@@ -2826,6 +2835,7 @@
           '<div class="d-flex justify-content-between align-items-start gap-2">' +
             '<div>' +
               '<small class="text-primary fw-bold font-monospace">' + o.orderId + '</small>' +
+              (o.date ? ' <span class="badge bg-light text-dark border ms-1" style="font-size:0.72em;">📅 ' + formatStep9OrderDate(o.date) + '</span>' : '') +
               '<h6 class="fw-bold text-dark mb-0 mt-0.5">' + o.shopName + '</h6>' +
             '</div>' +
             '<div class="text-end">' +
@@ -2850,6 +2860,12 @@
       selectedStep9Satisfaction = "";
       document.getElementById("crmStep9OrderId").value = order.orderId;
       document.getElementById("crmStep9ShopTitle").innerText = order.shopName + " (" + order.orderId + ")";
+      var dateEl = document.getElementById("crmStep9OrderDateInfo");
+      if (dateEl) {
+        var fDate = formatStep9OrderDate(order.date);
+        dateEl.innerText = (fDate ? "📅 Order Date: " + fDate + "  •  " : "") + "💰 ₹" + Number(order.totalValue || 0).toLocaleString("en-IN");
+        dateEl.style.display = "block";
+      }
       document.getElementById("crmStep9Comment").value = "";
       if (document.getElementById("crmStep9Audio")) document.getElementById("crmStep9Audio").value = "";
       var prevAudio = document.getElementById("crmStep9AudioPreview");
@@ -3639,7 +3655,8 @@
           <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
         </div>
         <div class="modal-body p-3">
-          <p class="fw-bold text-dark small mb-2" id="crmStep9ShopTitle"></p>
+          <p class="fw-bold text-dark small mb-1" id="crmStep9ShopTitle"></p>
+          <div id="crmStep9OrderDateInfo" class="alert alert-info py-1 px-2 small fw-bold mb-2" style="display:none;"></div>
           <a id="crmStep9DirectCallLink" href="#" target="_top" class="btn btn-success fw-bold w-100 mb-3 py-2">📞 Direct Call Dealer</a>
           <form onsubmit="submitCrmStep9Feedback(event)">
             <input type="hidden" id="crmStep9OrderId">
